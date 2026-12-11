@@ -3,7 +3,7 @@
  *   material rows — smooth curves and tapers that are hard to hand-type as ASCII
  * - shadeRows(): material rows → RGBA with hue-shifted 5-tone ramps, top-left bevel light,
  *   auto outline and selective (internal) outlines
- * - GUARDIANS: 64px chibi Titan / Hunter / Warlock (3/4 view facing right),
+ * - GUARDIANS: 64px Titan / Hunter / Warlock (3/4 view facing right, ~4.5 heads tall),
  *   after spyKles' Destiny pixel art
  */
 (function (root) {
@@ -267,21 +267,21 @@
     // Titan: a broad, planted wedge — small helm, huge pauldrons, legs braced apart.
     titan: {
       pal: { W: '#dfe4ee', R: '#c8323c', N: '#39435a', U: '#222836', G: '#d8a830', B: '#93a2ba', C: '#a82834', S: '#c3ccdc' },
-      hand: [57, 39], hip: [32, 39],
+      hand: [56, 41], hip: [32, 39],
       parts: [
-        { id: 'farArm', slot: 'arms', pivot: [20, 23], body: true, shapes: [
+        { id: 'farArm', slot: 'arms', pivot: [19, 24], body: true, shapes: [
           ['p', 'U', [[16, 25], [22, 26], [19, 36], [14, 35]]],
           ['p', 'W', [[13, 34], [20, 35], [19, 42], [12, 41]]],
           ['e', 'U', 14, 42, 3, 3],
           ['e', 'W', 19, 23, 7, 5.5], ['p', 'R', [[13, 21], [25, 20], [24, 24], [14, 25]]],
           ['l', 'B', 14, 27, 24, 26, 1]] },
-        { id: 'farLeg', slot: 'legs', pivot: [27, 39], shapes: [
+        { id: 'farLeg', slot: 'legs', pivot: [26, 38], shapes: [
           ['p', 'U', [[23, 38], [30, 38], [27, 50], [21, 50]]],
           ['p', 'W', [[21, 42], [29, 41], [27, 50], [20, 50]]],
           ['p', 'W', [[20, 50], [27, 50], [26, 59], [18, 59]]],
           ['e', 'R', 24, 50, 3, 2.6], ['l', 'B', 20, 55, 26, 55, 1],
           ['p', 'N', [[17, 58], [27, 58], [28, 62], [14, 62]]]] },
-        { id: 'nearLeg', slot: 'legs', pivot: [36, 39], shapes: [
+        { id: 'nearLeg', slot: 'legs', pivot: [37, 38], shapes: [
           ['p', 'U', [[33, 38], [41, 38], [44, 50], [36, 50]]],
           ['p', 'W', [[34, 41], [42, 41], [44, 50], [36, 50]]],
           ['p', 'W', [[36, 50], [44, 50], [46, 59], [37, 59]]],
@@ -298,15 +298,15 @@
         { id: 'mark', slot: 'cls', pivot: [32, 39], body: true, shapes: [
           ['p', 'C', [[29, 40], [36, 40], [37, 51], [32, 55], [28, 51]]],
           ['l', 'G', 29, 41, 36, 41, 1], ['l', 'c', 32, 42, 32, 52, 1]] },
-        { id: 'head', slot: 'head', pivot: [32, 19], body: true, shapes: [
+        { id: 'head', slot: 'head', pivot: [32, 18], body: true, shapes: [
           ['r', 'U', 29, 16, 36, 21],
           ['e', 'N', 32, 12, 8.5, 7.5],
           ['p', 'W', [[28, 7], [38, 7], [41, 12], [39, 18], [32, 20], [27, 17]]],
           ['p', 'S', [[28, 7], [33, 6], [34, 12], [29, 14]]],
           ['r', 'B', 30, 5, 33, 9],
-          ['l', 'V', 33, 13, 40, 13, 1.6],
+          ['l', 'S', 34, 11, 39, 11, 1], ['l', 'V', 33, 13, 40, 13, 1.8],
           ['p', 'N', [[33, 16], [39, 16], [38, 19], [33, 19]]]] },
-        { id: 'nearArm', slot: 'arms', pivot: [43, 23], body: true, shapes: [
+        { id: 'nearArm', slot: 'arms', pivot: [43, 24], body: true, shapes: [
           ['p', 'U', [[42, 26], [48, 27], [51, 35], [45, 36]]],
           ['p', 'W', [[47, 33], [54, 34], [56, 41], [49, 42]]],
           ['l', 'R', 51, 34, 52, 41, 1.2],
@@ -319,24 +319,24 @@
     // Hunter: slim and forward-leaning — hood, flowing cloak, one leg reaching ahead.
     hunter: {
       pal: { W: '#aeb9cb', R: '#c8323c', N: '#202a40', U: '#161b28', G: '#c9ced8', B: '#3aa6ee', C: '#2a3858', L: '#6a5038' },
-      hand: [56, 38], hip: [32, 39],
+      hand: [55, 40], hip: [32, 39],
       parts: [
-        { id: 'cloak', slot: 'cls', pivot: [25, 21], body: true, shapes: [
+        { id: 'cloak', slot: 'cls', pivot: [24, 22], body: true, shapes: [
           ['p', 'C', [[23, 18], [34, 20], [31, 40], [22, 62], [6, 61], [12, 36], [16, 24]]],
           ['p', 'B', [[18, 26], [22, 27], [18, 48], [12, 58], [15, 38]]],
           ['l', 'c', 24, 28, 20, 58, 1], ['l', 'c', 28, 28, 25, 52, 1]] },
-        { id: 'farArm', slot: 'arms', pivot: [22, 24], body: true, shapes: [
+        { id: 'farArm', slot: 'arms', pivot: [21, 25], body: true, shapes: [
           ['p', 'U', [[19, 25], [24, 26], [20, 37], [16, 36]]],
           ['p', 'W', [[15, 35], [20, 36], [19, 41], [14, 40]]],
           ['e', 'U', 15, 41, 2.6, 2.6],
           ['e', 'W', 22, 24, 5, 4], ['l', 'B', 18, 27, 26, 26, 1]] },
-        { id: 'farLeg', slot: 'legs', pivot: [28, 39], shapes: [
+        { id: 'farLeg', slot: 'legs', pivot: [26, 38], shapes: [
           ['p', 'U', [[24, 38], [31, 38], [27, 50], [21, 50]]],
           ['p', 'W', [[22, 43], [29, 42], [27, 50], [21, 50]]],
           ['p', 'W', [[21, 50], [27, 50], [25, 59], [19, 59]]],
           ['e', 'U', 24, 50, 2.6, 2.2],
           ['p', 'N', [[18, 58], [26, 58], [27, 62], [15, 62]]]] },
-        { id: 'nearLeg', slot: 'legs', pivot: [35, 39], shapes: [
+        { id: 'nearLeg', slot: 'legs', pivot: [37, 38], shapes: [
           ['p', 'U', [[32, 38], [39, 38], [43, 49], [36, 50]]],
           ['p', 'W', [[33, 42], [40, 42], [43, 49], [36, 50]]],
           ['p', 'W', [[36, 50], [43, 49], [46, 59], [38, 59]]],
@@ -350,14 +350,14 @@
           ['e', 'C', 32, 20, 8, 3.4], ['l', 'B', 25, 21, 39, 21, 1.2],
           ['p', 'L', [[25, 36], [39, 36], [38, 40], [26, 40]]], ['r', 'G', 30, 36, 34, 39],
           ['p', 'L', [[36, 39], [40, 39], [40, 44], [36, 44]]]] },
-        { id: 'head', slot: 'head', pivot: [32, 20], body: true, shapes: [
+        { id: 'head', slot: 'head', pivot: [33, 19], body: true, shapes: [
           ['r', 'U', 29, 17, 35, 21],
           ['p', 'N', [[24, 18], [25, 9], [32, 4], [39, 8], [41, 17], [37, 21], [28, 21]]],
           ['p', 'C', [[25, 17], [26, 9], [31, 6], [30, 18]]],
           ['e', 'U', 35, 14, 4.8, 4.6],
           ['l', 'B', 27, 8, 25, 17, 1.2],
-          ['r', 'V', 34, 13, 35, 14], ['r', 'V', 38, 13, 39, 14]] },
-        { id: 'nearArm', slot: 'arms', pivot: [41, 24], body: true, shapes: [
+          ['l', 'V', 33.5, 13.5, 35.5, 13.5, 1.8], ['l', 'V', 37.5, 13.5, 39.5, 13.5, 1.8]] },
+        { id: 'nearArm', slot: 'arms', pivot: [41, 25], body: true, shapes: [
           ['p', 'U', [[40, 26], [45, 27], [49, 34], [44, 36]]],
           ['p', 'W', [[47, 32], [54, 33], [55, 40], [48, 41]]],
           ['l', 'B', 50, 33, 51, 40, 1],
@@ -368,7 +368,7 @@
     // Warlock: tall and vertical — long coat panels, slim helm, bond on the far arm.
     warlock: {
       pal: { W: '#eaa92e', R: '#c8323c', N: '#1d1d2a', U: '#282838', G: '#ffe38f', B: '#2f7ae2', C: '#22222f', L: '#7a5a30' },
-      hand: [56, 37], hip: [32, 40],
+      hand: [53, 39], hip: [32, 40],
       parts: [
         { id: 'coatTails', slot: 'chest', pivot: [32, 38], body: true, shapes: [
           ['p', 'N', [[24, 36], [31, 37], [29, 62], [16, 62], [20, 44]]],
@@ -382,11 +382,11 @@
           ['p', 'N', [[35, 53], [42, 53], [44, 60], [36, 60]]],
           ['p', 'U', [[22, 59], [30, 59], [31, 62], [20, 62]]],
           ['p', 'U', [[35, 59], [44, 59], [47, 62], [34, 62]]]] },
-        { id: 'farArm', slot: 'arms', pivot: [22, 24], body: true, shapes: [
+        { id: 'farArm', slot: 'arms', pivot: [21, 25], body: true, shapes: [
           ['p', 'N', [[19, 25], [24, 26], [20, 37], [16, 36]]],
           ['p', 'U', [[15, 35], [20, 36], [19, 41], [14, 40]]],
           ['e', 'U', 15, 41, 2.6, 2.6]] },
-        { id: 'bond', slot: 'cls', pivot: [22, 24], body: true, follow: 'farArm', shapes: [
+        { id: 'bond', slot: 'cls', pivot: [21, 25], body: true, follow: 'farArm', shapes: [
           ['p', 'E', [[15, 34], [21, 35], [20, 38], [14, 37]]],
           ['e', 'G', 17, 33, 1.8, 1.8]] },
         { id: 'torso', slot: 'chest', pivot: [32, 40], body: true, shapes: [
@@ -398,16 +398,16 @@
           ['p', 'G', [[25, 38], [40, 38], [39, 41], [26, 41]]],
           ['p', 'N', [[26, 41], [39, 41], [41, 52], [32, 56], [24, 52]]],
           ['l', 'G', 32, 42, 32, 54, 1.4]] },
-        { id: 'head', slot: 'head', pivot: [32, 20], body: true, shapes: [
+        { id: 'head', slot: 'head', pivot: [32, 19], body: true, shapes: [
           ['r', 'U', 29, 17, 35, 21],
           ['p', 'W', [[27, 19], [28, 10], [31, 3], [36, 7], [39, 16], [37, 20], [29, 20]]],
           ['p', 'G', [[30, 5], [33, 4], [34, 12], [30, 14]]],
           ['e', 'N', 35, 15, 4.6, 4.4],
-          ['l', 'V', 33, 14, 38, 14, 1.2],
+          ['l', 'G', 33, 12, 38, 12, 1], ['l', 'V', 33, 14, 38, 14, 1.8],
           ['l', 'G', 28, 10, 27, 18, 1]] },
-        { id: 'farShoulder', slot: 'arms', pivot: [22, 24], body: true, follow: 'farArm', shapes: [
+        { id: 'farShoulder', slot: 'arms', pivot: [21, 25], body: true, follow: 'farArm', shapes: [
           ['e', 'W', 22, 23, 5, 3.8], ['l', 'G', 17, 25, 27, 24, 1]] },
-        { id: 'nearArm', slot: 'arms', pivot: [42, 24], body: true, shapes: [
+        { id: 'nearArm', slot: 'arms', pivot: [42, 25], body: true, shapes: [
           ['p', 'N', [[41, 26], [46, 27], [50, 34], [45, 36]]],
           ['p', 'W', [[48, 32], [54, 33], [55, 39], [49, 40]]],
           ['l', 'G', 51, 33, 52, 39, 1],
@@ -418,6 +418,52 @@
   };
   const CLASS_KEYS = ['titan', 'hunter', 'warlock'];
   const ARMOR_PART_SLOTS = ['head', 'chest', 'arms', 'legs', 'cls'];
+  /* Proportion pass (spyKles-leaning): the part shapes above are authored on a stocky
+   * template; each part is slimmed / stretched around its joint before shading so the
+   * figure reads ~4.5 heads tall with a tight silhouette — small head, long torso and
+   * legs, shoulders pulled in (warlock most of all, so the coat's vertical line leads),
+   * hunter leaning forward with the cloak flowing back, titan an inverted wedge.
+   * [cx, cy, sx, sy, dx, dy, shear] — shear leans the part (x += shear * (y - cy)).
+   * Decor / motif shapes go through the same transform as their part, so armor
+   * variants and theme motifs shrink with the part they sit on. Pivots, hand and hip
+   * in GUARDIANS are already in transformed coordinates. */
+  const PART_XFORM = {
+    titan: {
+      farArm: [20, 23, 0.88, 1.08, -1.5, 1, 0], farLeg: [27, 62, 0.86, 1.07, -1, 0, 0],
+      nearLeg: [36, 62, 0.86, 1.07, 1, 0, 0], torso: [32, 30, 0.9, 1.12, 0, 0.5, -0.02],
+      mark: [32, 40, 0.82, 1.12, 0, 0, 0], head: [32, 13, 0.78, 0.8, 0, 1, -0.03],
+      nearArm: [43, 23, 0.94, 1.08, 0, 1, 0],
+    },
+    hunter: {
+      cloak: [24, 40, 1.1, 1.04, -1.5, 0, -0.05], farArm: [22, 24, 0.86, 1.1, -1.5, 1, 0],
+      farLeg: [28, 62, 0.84, 1.08, -2, 0, 0], nearLeg: [35, 62, 0.84, 1.08, 2, 0, 0],
+      torso: [32, 30, 0.84, 1.14, 0, 0.5, -0.07], head: [32, 13, 0.8, 0.84, 1, 1, -0.05],
+      nearArm: [41, 24, 0.9, 1.1, 0, 1, 0],
+    },
+    warlock: {
+      coatTails: [32, 56, 0.88, 1.05, 0, 0, 0], boots: [32, 62, 0.86, 1.08, 0, 0, 0],
+      farArm: [22, 24, 0.84, 1.1, -1.5, 1, 0], bond: [22, 24, 0.84, 1.1, -1.5, 1, 0],
+      torso: [32, 32, 0.86, 1.12, 0, 0.5, -0.02], head: [32, 13, 0.76, 0.88, 0, 0.5, -0.02],
+      farShoulder: [22, 24, 0.72, 1.02, -1, 1, 0], nearArm: [42, 24, 0.78, 1.08, 0, 1, 0],
+    },
+  };
+  function xformShapes(key, partId, shapes) {
+    const xf = PART_XFORM[key] && PART_XFORM[key][partId];
+    if (!xf) return shapes;
+    const [cx, cy, sx, sy, dx, dy, shear] = xf;
+    const px = (x, y) => cx + (x - cx) * sx + shear * (y - cy) + dx;
+    const py = y => cy + (y - cy) * sy + dy;
+    return shapes.map(s => {
+      const [t, m] = s;
+      if (t === 'e') return [t, m, px(s[2], s[3]), py(s[3]), s[4] * sx, s[5] * sy];
+      if (t === 'r') {
+        const xs = [px(s[2], s[3]), px(s[4], s[5])], ys = [py(s[3]), py(s[5])];
+        return [t, m, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      }
+      if (t === 'p') return [t, m, s[2].map(([x, y]) => [px(x, y), py(y)])];
+      return [t, m, px(s[2], s[3]), py(s[3]), px(s[4], s[5]), py(s[5]), (s[6] || 1) * (sx + sy) / 2];
+    });
+  }
   function guardianMats(key, elementColor, override) {
     const p = { ...GUARDIANS[key].pal, ...(override || {}) };
     const m = { V: { c: shadeHex(elementColor, 50), glow: true }, E: { c: elementColor, glow: true }, c: { c: shadeHex(p.C, -30), g: 'C' } };
@@ -432,7 +478,7 @@
   const partCache = new Map();
   function partRows(key, id) {
     const ck = key + ':' + id;
-    if (!partCache.has(ck)) partCache.set(ck, rasterize(64, 64, GUARDIANS[key].parts.find(p => p.id === id).shapes));
+    if (!partCache.has(ck)) partCache.set(ck, rasterize(64, 64, xformShapes(key, id, GUARDIANS[key].parts.find(p => p.id === id).shapes)));
     return partCache.get(ck);
   }
   /* ---- per-piece shape variants ----
@@ -695,7 +741,7 @@
    * without touching the others. slotLook (see above) adds the piece's shape variant. */
   function shadePart(key, id, elementColor, slotPal, slotLook) {
     const part = GUARDIANS[key].parts.find(p => p.id === id);
-    const shapes = [...part.shapes, ...partDecorShapes(part, slotLook && slotLook[part.slot])];
+    const shapes = xformShapes(key, part.id, [...part.shapes, ...partDecorShapes(part, slotLook && slotLook[part.slot])]);
     return shadeLit(64, 64, shapes, guardianMats(key, elementColor, slotPal && slotPal[part.slot]));
   }
   // Whole guardian at rest: ground shadow, then parts overlaid back to front
@@ -721,7 +767,7 @@
   // Legacy: all shapes in one raster (single-part shading)
   function guardianRows(key) {
     const ck = key + ':*';
-    if (!partCache.has(ck)) partCache.set(ck, rasterize(64, 64, GUARDIANS[key].parts.flatMap(p => p.shapes)));
+    if (!partCache.has(ck)) partCache.set(ck, rasterize(64, 64, GUARDIANS[key].parts.flatMap(p => xformShapes(key, p.id, p.shapes))));
     return partCache.get(ck);
   }
 
