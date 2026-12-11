@@ -1508,7 +1508,7 @@
     const C = buildCards(p);
     const B = {
       st, p, C, wave: 0, enemies: [], target: 0, busy: true, done: null, time: 0,
-      fx: [], shake: 0, banner: null, log: [], hurtT: 0, flash: 0,
+      fx: [], shake: 0, banner: null, log: [], hurtT: 0, flash: 0, hitStop: 0,
       pAtkT: 0, pHitT: 0, pDash: 0, pDodge: 0, held: 'kin', heldT: 0, superFx: null, ringHold: 0,
     };
     const bossKey = st.waves[st.waves.length - 1][0];
@@ -1633,8 +1633,37 @@
       clearTimeout(bannerT); bannerT = setTimeout(() => el.classList.remove('show'), 1600);
     };
     const popup = (x, y, text, color, big) => B.fx.push({ type: 'txt', x, y, text, color, t: 0, dur: 1000, big });
-    const tracer = (x0, y0, x1, y1, color, w = 1.5) => B.fx.push({ type: 'beam', x0, y0, x1, y1, color, w, t: 0, dur: 180 });
-    const burst = (x, y, color, n = 10, sp = 2.5) => { for (let i = 0; i < n; i++) B.fx.push({ type: 'pt', x, y, vx: (Math.random() - 0.5) * sp, vy: -Math.random() * sp, color, t: 0, dur: 450 + rand(350) }); };
+    // brief freeze on heavy impacts (crit / BREAK / super); frame() holds dt at 0 while it lasts
+    const hitStop = ms => { B.hitStop = Math.max(B.hitStop, ms); };
+    const tracer = (x0, y0, x1, y1, color, w = 1.5, elem) => {
+      B.fx.push({ type: 'beam', x0, y0, x1, y1, color, w, elem, seed: Math.random() * 100, t: 0, dur: 180 });
+      sparkFx(x1, y1, color, 3, elem);   // impact sparks where the shot lands
+    };
+    // Element-flavoured particles; elem is optional so old call sites keep working
+    const burst = (x, y, color, n = 10, sp = 2.5, elem) => {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2, v = (0.3 + Math.random() * 0.7) * sp;
+        B.fx.push({ type: 'pt', x, y, cx: x, cy: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - sp * 0.35,
+          color, elem, seed: Math.random() * 100, r0: 14 + rand(22), t: 0, dur: 450 + rand(350) });
+      }
+    };
+    // radial impact sparks (short streaks flying out from the hit point)
+    const sparkFx = (x, y, color, n = 6, elem) => {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        B.fx.push({ type: 'spark', x, y, vx: Math.cos(a), vy: Math.sin(a) * 0.8, color, elem, seed: Math.random() * 100, t: 0, dur: 220 + rand(160) });
+      }
+    };
+    // flat shockwave ellipse along the ground
+    const shockFx = (x, y, color, r = 34) => B.fx.push({ type: 'shock', x, y, color, r, t: 0, dur: 420 });
+    // enemy dissolves into drifting motes tinted by element + faction colour
+    const dissolveFx = (e, b, color, elem) => {
+      const cols = [color, '#ffffff', (FACTION[e.fac] || [])[1] || color];
+      for (let i = 0; i < 30; i++) B.fx.push({ type: 'dissolve',
+        x: e.x + (Math.random() - 0.5) * b.w * 0.9, y: b.y + Math.random() * b.h,
+        vx: (Math.random() - 0.5) * 0.5, vy: -(0.4 + Math.random() * 0.9),
+        color: cols[i % cols.length], elem, seed: Math.random() * 100, t: 0, dur: 700 + rand(600) });
+    };
     const ringFx = (x, y, color, r = 30, dur = 450) => B.fx.push({ type: 'ring', x, y, color, r, t: 0, dur });
     const lob = (x0, y0, x1, y1, color, dur = 420) => B.fx.push({ type: 'lob', x0, y0, x1, y1, color, t: 0, dur });
 
@@ -1720,18 +1749,25 @@
       const b = eBox(e);
       if (crit) B.fx.push({ type: 'txt', x: e.x, y: b.y + 2, text: 'CRITICAL', color: '#dff3ff', t: 0, dur: 1000, glow: '#4da3ff', size: 8 });
       popup(e.x + rand(12) - 6, b.y + 16, d.toLocaleString(), weak ? Sprites.ELEMENT_COLORS[elem] : '#ffffff', crit || opts.big);
-      burst(e.x, b.cy, Sprites.ELEMENT_COLORS[elem] || '#fff', 7);
+      burst(e.x, b.cy, Sprites.ELEMENT_COLORS[elem] || '#fff', crit ? 12 : 7, crit ? 3.2 : 2.5, elem);
+      sparkFx(e.x, b.cy, Sprites.ELEMENT_COLORS[elem] || '#fff', crit ? 9 : 5, elem);
+      shockFx(e.x, e.y + 1, Sprites.ELEMENT_COLORS[elem] || '#fff', crit ? 44 : 30);
+      if (crit) hitStop(45);
       if (e.broken <= 0 && brk > 0) {
         e.bk -= brk * (weak ? 3 : 1) * (elem === 'kin' ? 0.6 : 1) * p.brkMult;
         if (e.bk <= 0) {
           e.bk = 0; e.broken = 3; e.counter += 1;
           popup(e.x, b.y - 10, 'BREAK!', '#ffd84a', true);
           ringFx(e.x, b.cy, '#ffd84a', 34, 500);
+          burst(e.x, b.cy, '#ffd84a', 16, 3.5, 'stasis'); sparkFx(e.x, b.cy, '#ffd84a', 10);
+          shockFx(e.x, e.y + 1, '#ffd84a', 52); hitStop(80);
           B.shake = 6; addSuper(15);
           log(`${e.n} をブレイク! 3ターンの間ダメージ2倍`);
         }
       }
-      if (e.hp <= 0) { e.dieT = 1; burst(e.x, b.cy, '#ffffff', 18, 3.5); (B.kills ||= []).push(e); }
+      if (e.hp <= 0) { e.dieT = 1; dissolveFx(e, b, Sprites.ELEMENT_COLORS[elem] || '#fff', elem);
+        burst(e.x, b.cy, '#ffffff', 14, 3.5, elem); ringFx(e.x, b.cy, Sprites.ELEMENT_COLORS[elem] || '#fff', 40, 550);
+        if (crit || opts.big) hitStop(60); (B.kills ||= []).push(e); }
       return d;
     }
     function holdWeapon(k) { B.held = k; B.heldT = 1400; }
@@ -1752,13 +1788,13 @@
         if (f.mode !== 'blade') setMotion('shoot');
         const hp0 = handPos(), b = eBox(e);
         const tx = e.x + rand(10) - 5, ty = b.cy + rand(10) - 5;
-        if (f.mode === 'spread') { for (let k = 0; k < 7; k++) tracer(hp0.x, hp0.y - 6, tx + rand(28) - 14, ty + rand(22) - 11, color, 1); }
+        if (f.mode === 'spread') { for (let k = 0; k < 7; k++) tracer(hp0.x, hp0.y - 6, tx + rand(28) - 14, ty + rand(22) - 11, color, 1, c.el); }
         else if (f.mode === 'arrow' || f.mode === 'explosive') lob(hp0.x, hp0.y, tx, ty, color, gap);
         else if (f.mode === 'blade') setMotion('punch');
-        else tracer(hp0.x, hp0.y - 6, tx, ty, color, f.mode === 'beam' ? 2.5 : 1.5);
+        else tracer(hp0.x, hp0.y - 6, tx, ty, color, f.mode === 'beam' ? 2.5 : 1.5, c.el);
         await sleep(gap);
         if (f.mode === 'explosive') { ringFx(tx, ty, color, 36, 450); B.shake = 6; }
-        if (f.mode === 'blade') B.fx.push({ type: 'slash', x: e.x, y: b.cy, color, t: 0, dur: 300 });
+        if (f.mode === 'blade') B.fx.push({ type: 'slash', x: e.x, y: b.cy, color, elem: c.el, t: 0, dur: 300 });
         dealt += hit(e, total / n, c.el, brk / n, { big: opts.big && i === n - 1 });
       }
       if (f.mode === 'blade') await sleep(170);
@@ -1792,7 +1828,7 @@
         setMotion('punch');
         await sleep(240);
         ringFx(e.x, b.cy, color, 22, 300);
-        B.fx.push({ type: 'slash', x: e.x, y: b.cy, color, t: 0, dur: 300 });
+        B.fx.push({ type: 'slash', x: e.x, y: b.cy, color, elem: c.el, t: 0, dur: 300 });
         const d = hit(e, p.atk * c.mult, c.el, c.brk, { ability: true });
         B.shake = 4;
         log(`${c.name}! ${d.toLocaleString()} ダメージ`);
@@ -1806,7 +1842,7 @@
         lob(h.x, h.y, cx, cy, color);
         await sleep(420);
         ringFx(cx, cy, color, 60, 600);
-        burst(cx, cy, color, 24, 4);
+        burst(cx, cy, color, 24, 4, c.el); shockFx(cx, cy + 26, color, 64);
         B.shake = 6; B.flash = 0.25;
         let total = 0;
         for (const t of ts) total += hit(t, p.atk * c.mult, c.el, c.brk, { ability: true });
@@ -1845,7 +1881,8 @@
       setMotion('super');
       await sleep(600);
       const ts = alive();
-      for (const t of ts) { const b = eBox(t); ringFx(t.x, b.cy, color, 70, 700); burst(t.x, b.cy, color, 30, 5); }
+      for (const t of ts) { const b = eBox(t); ringFx(t.x, b.cy, color, 70, 700); burst(t.x, b.cy, color, 30, 5, p.element); sparkFx(t.x, b.cy, color, 12, p.element); shockFx(t.x, t.y + 1, color, 76); }
+      hitStop(90);
       B.shake = 14; B.flash = 1;
       let total = 0;
       for (const t of ts) total += hit(t, p.atk * 6.5 * (1 + p.stats.super / 150), p.element, 40, { big: true });
@@ -1870,7 +1907,7 @@
       else if (el === 'strand') { p.buffs.armor = { v: Math.min(0.35, 0.05 * n), t: 2 }; p.buffs.weave = { v: 0.02 * n, t: 3 }; }
       else { const v = Math.round(p.maxHp * 0.07 * n * p.healMult); p.hp = Math.min(p.maxHp, p.hp + v); popup(PX, PY - 100, '+' + v, '#6ee07a', true); }
       B.fx.push({ type: 'guard', t: 0, dur: 900, color });
-      burst(PX, PY - 50, color, 20, 3);
+      burst(PX, PY - 50, color, 20, 3, el);
       log(`${def.n}(${ELEMENT_NAME[el]} ×${n}): ${def.d}`);
       await sleep(400);
     }
@@ -1881,7 +1918,7 @@
       banner(`${e.n} 自爆!`);
       e.atkT = 1; e.hitT = 1;
       await sleep(260);
-      burst(e.x, b.cy, '#ffffff', 36, 5); burst(e.x, b.cy, Sprites.ELEMENT_COLORS[e.weak] || '#ffb04a', 30, 4);
+      burst(e.x, b.cy, '#ffffff', 36, 5, 'solar'); burst(e.x, b.cy, Sprites.ELEMENT_COLORS[e.weak] || '#ffb04a', 30, 4, e.weak); shockFx(e.x, e.y + 1, '#ffb04a', 80); hitStop(70);
       B.fx.push({ type: 'guard', t: 0, dur: 600, color: '#ffb04a' });
       let d = Math.max(e.atkV * 4, p.maxHp * 0.35) * (1 - p.dr);
       if (p.buffs.barricade) d *= 0.5;
@@ -1910,7 +1947,7 @@
         await sleep(180);
         const b = eBox(e);
         const shotColor = e.holo ? '#8fe8ff' : Sprites.ELEMENT_COLORS[e.weak];
-        tracer(e.x, b.cy, PX + rand(16) - 8, PY - 60, shotColor, 2);
+        tracer(e.x, b.cy, PX + rand(16) - 8, PY - 60, shotColor, 2, e.holo ? 'arc' : e.weak);
         await sleep(120);
         const evade = p.evade + (p.buffs.evadeUp?.v || 0);
         if (p.buffs.evade || Math.random() < evade) {
@@ -2148,7 +2185,10 @@
     let last = performance.now();
     function frame(now) {
       if (!running) return;
-      const dt = Math.min(50, now - last); last = now; B.time += dt;
+      const rawDt = Math.min(50, now - last); last = now;
+      let dt = rawDt;
+      if (B.hitStop > 0) { B.hitStop = Math.max(0, B.hitStop - rawDt); dt = 0; }   // impact freeze
+      B.time += dt;
       try { draw(dt); } catch (err) { console.error(err); g.setTransform(1, 0, 0, 1, 0, 0); }
       requestAnimationFrame(frame);
     }
@@ -2289,7 +2329,7 @@
       const col = el => Sprites.ELEMENT_COLORS[el];
       if (p.shield) { g.strokeStyle = col('void'); g.globalAlpha = 0.6 + Math.sin(B.time / 200) * 0.2; g.lineWidth = 1.5; g.beginPath(); g.ellipse(b.cx, b.y + b.h / 2, b.w * 0.55, b.h * 0.55, 0, 0, Math.PI * 2); g.stroke(); g.globalAlpha = 1; }
       if (p.buffs.armor) { g.fillStyle = (p.buffs.weave ? col('strand') : col('solar')) + '28'; g.fillRect(b.x + 6, b.y + 4, b.w - 12, b.h - 8); }
-      if (p.buffs.evadeUp && Math.random() < 0.3) burst(b.cx + rand(40) - 20, b.y + rand(b.h), col('arc'), 1, 1);
+      if (p.buffs.evadeUp && Math.random() < 0.3) burst(b.cx + rand(40) - 20, b.y + rand(b.h), col('arc'), 1, 1, 'arc');
     }
     /* Super prop: the summoned Light weapon / beam / orb / shockwave drawn over the super pose frames.
      * fi = frame (0..2), k = super progress 0..1, hand = near hand, ang = forearm angle (deg from straight
@@ -2387,25 +2427,122 @@
     function drawFx(dt) {
       B.fx = B.fx.filter(f => (f.t += dt) < f.dur);
       for (const f of B.fx) {
-        const k = f.t / f.dur;
+        const k = f.t / f.dur, ease = 1 - (1 - k) * (1 - k);
         g.save();
+        // additive glow for everything luminous; text and the barricade stay readable/normal
+        if (f.type !== 'txt' && f.type !== 'wall') g.globalCompositeOperation = 'lighter';
+        g.lineCap = 'round';
         if (f.type === 'beam') {
-          g.strokeStyle = f.color; g.globalAlpha = 1 - k; g.lineWidth = f.w;
-          g.beginPath(); g.moveTo(f.x0, f.y0); g.lineTo(f.x1, f.y1); g.stroke();
+          // jagged for arc, straight otherwise; wide faint halo -> colour -> white core
+          const seg = f.elem === 'arc' ? 7 : 1, dx = f.x1 - f.x0, dy = f.y1 - f.y0;
+          const len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+          const pts = [];
+          for (let i = 0; i <= seg; i++) {
+            const j = (i === 0 || i === seg) ? 0 : Math.sin(f.seed * 7 + i * 2.4) * 4;
+            pts.push([f.x0 + dx * i / seg + nx * j, f.y0 + dy * i / seg + ny * j]);
+          }
+          const path = () => { g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); };
+          g.strokeStyle = f.color;
+          g.globalAlpha = (1 - k) * 0.22; g.lineWidth = f.w * 3.2; path();
+          g.globalAlpha = (1 - k) * 0.75; g.lineWidth = f.w * 1.5; path();
+          g.strokeStyle = '#ffffff'; g.globalAlpha = (1 - k) * 0.9; g.lineWidth = Math.max(0.6, f.w * 0.55); path();
+          // muzzle / impact glow dots
+          g.fillStyle = f.color; g.globalAlpha = (1 - k) * 0.8;
+          g.beginPath(); g.arc(f.x1, f.y1, 3.5 * (1 - k) + 1, 0, Math.PI * 2); g.fill();
         } else if (f.type === 'pt') {
-          g.fillStyle = f.color; g.globalAlpha = 1 - k;
-          g.fillRect(f.x + f.vx * f.t / 16, f.y + f.vy * f.t / 16 + 0.0025 * f.t * f.t / 16, 1.6, 1.6);
+          const px = f.x + f.vx * f.t / 16, py = f.y + f.vy * f.t / 16;
+          g.fillStyle = f.color; g.strokeStyle = f.color; g.globalAlpha = 1 - k;
+          if (f.elem === 'arc') {
+            // branching lightning shard along its flight direction
+            const a = Math.atan2(f.vy, f.vx), L = 7 + (f.seed % 5);
+            g.lineWidth = 1.3; g.beginPath(); g.moveTo(px, py);
+            g.lineTo(px + Math.cos(a + 0.5) * L * 0.55, py + Math.sin(a + 0.5) * L * 0.55);
+            g.lineTo(px + Math.cos(a) * L, py + Math.sin(a) * L); g.stroke();
+            g.globalAlpha = (1 - k) * 0.6; g.beginPath();
+            g.moveTo(px + Math.cos(a + 0.5) * L * 0.55, py + Math.sin(a + 0.5) * L * 0.55);
+            g.lineTo(px + Math.cos(a - 0.9) * L * 0.8, py + Math.sin(a - 0.9) * L * 0.8); g.stroke();
+          } else if (f.elem === 'solar') {
+            // rising flame: flickering teardrop that shrinks, plus a bright core
+            const fy = py - k * 16, r = (2.6 - k * 1.8) * (0.8 + 0.35 * Math.sin(f.seed + f.t / 40));
+            g.beginPath(); g.ellipse(px + Math.sin(f.seed + f.t / 90) * 1.6, fy, Math.max(0.4, r * 0.7), Math.max(0.5, r * 1.5), 0, 0, Math.PI * 2); g.fill();
+            g.fillStyle = '#ffe9a8'; g.globalAlpha = (1 - k) * 0.9;
+            g.beginPath(); g.arc(px, fy + r * 0.5, Math.max(0.3, r * 0.45), 0, Math.PI * 2); g.fill();
+          } else if (f.elem === 'void') {
+            // sucked into a vortex at the burst centre
+            const ang = f.seed + k * 5.2, rad = f.r0 * (1 - ease);
+            const vx2 = f.cx + Math.cos(ang) * rad, vy2 = f.cy + Math.sin(ang) * rad * 0.72;
+            g.beginPath(); g.arc(vx2, vy2, 1.9 - k, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = (1 - k) * 0.45; g.lineWidth = 1.1;
+            g.beginPath(); g.arc(f.cx, f.cy, rad, ang - 0.7, ang); g.stroke();
+          } else if (f.elem === 'stasis') {
+            // tumbling crystal shard under gravity
+            const gy = py + 0.0035 * f.t * f.t / 16, rot = f.seed + f.t / 130, r = 2.6 - k * 0.8;
+            g.save(); g.translate(px, gy); g.rotate(rot);
+            g.beginPath(); g.moveTo(0, -r); g.lineTo(r * 0.55, 0); g.lineTo(0, r); g.lineTo(-r * 0.55, 0); g.closePath(); g.fill();
+            g.fillStyle = '#dff1ff'; g.globalAlpha = (1 - k) * 0.8;
+            g.beginPath(); g.moveTo(0, -r); g.lineTo(r * 0.55, 0); g.lineTo(0, 0); g.closePath(); g.fill();
+            g.restore();
+          } else if (f.elem === 'strand') {
+            // wavy thread tendril trailing behind the mote
+            const wob = Math.sin(f.seed + f.t / 70) * 3;
+            g.lineWidth = 1.2; g.beginPath(); g.moveTo(px, py);
+            g.quadraticCurveTo(px - f.vx * 4, py - f.vy * 4 + wob, px - f.vx * 8, py - f.vy * 8 - wob); g.stroke();
+            g.beginPath(); g.arc(px, py, 1.4, 0, Math.PI * 2); g.fill();
+          } else {
+            // kinetic / prism / plain: spark with a motion trail
+            const gy = py + 0.0025 * f.t * f.t / 16;
+            g.lineWidth = 1.4; g.beginPath(); g.moveTo(px - f.vx * 3.2, gy - f.vy * 3.2); g.lineTo(px, gy); g.stroke();
+            g.fillStyle = '#ffffff'; g.beginPath(); g.arc(px, gy, 1.1, 0, Math.PI * 2); g.fill();
+          }
+        } else if (f.type === 'spark') {
+          const d0 = ease * 13, d1 = d0 + 6 * (1 - k) + 2;
+          g.strokeStyle = f.color; g.globalAlpha = 1 - k; g.lineWidth = 1.5;
+          g.beginPath(); g.moveTo(f.x + f.vx * d0, f.y + f.vy * d0); g.lineTo(f.x + f.vx * d1, f.y + f.vy * d1); g.stroke();
+          g.strokeStyle = '#ffffff'; g.lineWidth = 0.7;
+          g.beginPath(); g.moveTo(f.x + f.vx * (d0 + 2), f.y + f.vy * (d0 + 2)); g.lineTo(f.x + f.vx * d1, f.y + f.vy * d1); g.stroke();
+        } else if (f.type === 'shock') {
+          g.strokeStyle = f.color;
+          g.globalAlpha = (1 - k) * 0.55; g.lineWidth = 3.5 * (1 - k) + 0.5;
+          g.beginPath(); g.ellipse(f.x, f.y, f.r * ease, f.r * ease * 0.26, 0, 0, Math.PI * 2); g.stroke();
+          g.globalAlpha = (1 - k) * 0.3; g.lineWidth = 1.2;
+          g.beginPath(); g.ellipse(f.x, f.y, f.r * ease * 0.72, f.r * ease * 0.19, 0, 0, Math.PI * 2); g.stroke();
+        } else if (f.type === 'dissolve') {
+          const px = f.x + f.vx * f.t / 16 + Math.sin(f.seed + f.t / 160) * 2.2;
+          const py = f.y + f.vy * f.t / 16;
+          g.fillStyle = f.color; g.globalAlpha = (1 - k) * 0.95;
+          const r = 1.7 * (1 - k * 0.6);
+          g.fillRect(px - r / 2, py - r / 2, r, r);
+          g.globalAlpha = (1 - k) * 0.35;
+          g.beginPath(); g.arc(px, py, r * 1.7, 0, Math.PI * 2); g.fill();
         } else if (f.type === 'ring') {
-          g.strokeStyle = f.color; g.globalAlpha = 1 - k; g.lineWidth = 3 * (1 - k) + 0.5;
-          g.beginPath(); g.ellipse(f.x, f.y, f.r * k, f.r * k * 0.6, 0, 0, Math.PI * 2); g.stroke();
+          g.strokeStyle = f.color;
+          g.globalAlpha = (1 - k) * 0.3; g.lineWidth = 6 * (1 - k) + 1;
+          g.beginPath(); g.ellipse(f.x, f.y, f.r * ease, f.r * ease * 0.6, 0, 0, Math.PI * 2); g.stroke();
+          g.globalAlpha = 1 - k; g.lineWidth = 2.4 * (1 - k) + 0.5;
+          g.beginPath(); g.ellipse(f.x, f.y, f.r * ease, f.r * ease * 0.6, 0, 0, Math.PI * 2); g.stroke();
+          g.strokeStyle = '#ffffff'; g.globalAlpha = (1 - k) * 0.65; g.lineWidth = 0.8;
+          g.beginPath(); g.ellipse(f.x, f.y, f.r * ease * 0.94, f.r * ease * 0.56, 0, 0, Math.PI * 2); g.stroke();
         } else if (f.type === 'lob') {
-          const x = f.x0 + (f.x1 - f.x0) * k, y = f.y0 + (f.y1 - f.y0) * k - Math.sin(k * Math.PI) * 50;
-          g.fillStyle = f.color; g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill();
-          g.globalAlpha = 0.4; g.beginPath(); g.arc(x, y, 6, 0, Math.PI * 2); g.fill();
+          const pos = kk => [f.x0 + (f.x1 - f.x0) * kk, f.y0 + (f.y1 - f.y0) * kk - Math.sin(kk * Math.PI) * 50];
+          for (let i = 4; i >= 0; i--) {   // fading trail along the arc
+            const [x, y] = pos(Math.max(0, k - i * 0.045));
+            g.fillStyle = f.color; g.globalAlpha = (i === 0 ? 1 : 0.34 - i * 0.06);
+            g.beginPath(); g.arc(x, y, i === 0 ? 3 : 4.5 - i * 0.7, 0, Math.PI * 2); g.fill();
+          }
+          const [hx, hy] = pos(k);
+          g.fillStyle = '#ffffff'; g.globalAlpha = 0.95;
+          g.beginPath(); g.arc(hx, hy, 1.4, 0, Math.PI * 2); g.fill();
         } else if (f.type === 'slash') {
-          g.strokeStyle = f.color; g.globalAlpha = 1 - k; g.lineWidth = 3;
-          g.beginPath(); g.moveTo(f.x - 22, f.y - 16 + k * 6); g.lineTo(f.x + 22, f.y + 16 - k * 6); g.stroke();
-          g.beginPath(); g.moveTo(f.x + 22, f.y - 16 + k * 6); g.lineTo(f.x - 22, f.y + 16 - k * 6); g.stroke();
+          // twin crescent arcs sweeping across the target
+          const sweep = -0.9 + ease * 1.8;
+          for (const [off, flip] of [[0, 1], [0.55, -1]]) {
+            g.strokeStyle = f.color; g.globalAlpha = (1 - k) * 0.35; g.lineWidth = 5;
+            g.beginPath(); g.arc(f.x, f.y, 24, sweep * flip + off, sweep * flip + off + 1.15 * flip, flip < 0); g.stroke();
+            g.globalAlpha = 1 - k; g.lineWidth = 2.2;
+            g.beginPath(); g.arc(f.x, f.y, 24, sweep * flip + off, sweep * flip + off + 1.15 * flip, flip < 0); g.stroke();
+            g.strokeStyle = '#ffffff'; g.globalAlpha = (1 - k) * 0.8; g.lineWidth = 0.9;
+            g.beginPath(); g.arc(f.x, f.y, 24, sweep * flip + off + 0.25 * flip, sweep * flip + off + 0.95 * flip, flip < 0); g.stroke();
+          }
         } else if (f.type === 'wall') {
           const b = pBox();
           g.fillStyle = f.color; g.globalAlpha = 0.22 + Math.sin(B.time / 180) * 0.06;
@@ -2414,20 +2551,39 @@
         } else if (f.type === 'rift') {
           g.strokeStyle = f.color; g.globalAlpha = (1 - k) * 0.9; g.lineWidth = 2;
           g.beginPath(); g.ellipse(PX, PY, 40, 9, 0, 0, Math.PI * 2); g.stroke();
-          if (Math.random() < 0.5) burst(PX + rand(70) - 35, PY - rand(10), f.color, 1, 1.5);
+          g.globalAlpha = (1 - k) * 0.4; g.lineWidth = 4;
+          g.beginPath(); g.ellipse(PX, PY, 34, 7.5, 0, 0, Math.PI * 2); g.stroke();
+          if (dt > 0 && Math.random() < 0.5) burst(PX + rand(70) - 35, PY - rand(10), f.color, 1, 1.5, 'void');
         } else if (f.type === 'guard') {
           const b = pBox();
-          g.strokeStyle = f.color; g.globalAlpha = 1 - k; g.lineWidth = 3;
-          g.beginPath(); g.ellipse(b.cx, b.y + b.h / 2, b.w * 0.4 + k * 30, b.h * 0.45 + k * 30, 0, 0, Math.PI * 2); g.stroke();
+          g.strokeStyle = f.color;
+          g.globalAlpha = (1 - k) * 0.35; g.lineWidth = 6;
+          g.beginPath(); g.ellipse(b.cx, b.y + b.h / 2, b.w * 0.4 + ease * 30, b.h * 0.45 + ease * 30, 0, 0, Math.PI * 2); g.stroke();
+          g.globalAlpha = 1 - k; g.lineWidth = 2.4;
+          g.beginPath(); g.ellipse(b.cx, b.y + b.h / 2, b.w * 0.4 + ease * 30, b.h * 0.45 + ease * 30, 0, 0, Math.PI * 2); g.stroke();
         } else if (f.type === 'charge') {
           const h = handPos();
-          g.fillStyle = f.color; g.globalAlpha = 0.3 + k * 0.6;
+          // motes spiralling in + a shrinking ring, core brightens toward release
+          g.fillStyle = f.color;
+          for (let i = 0; i < 6; i++) {
+            const a = i * 1.05 + k * 6, rad = 20 * (1 - k) + 3;
+            g.globalAlpha = 0.35 + k * 0.6;
+            g.beginPath(); g.arc(h.x + Math.cos(a) * rad, h.y - 4 + Math.sin(a) * rad * 0.8, 1.3, 0, Math.PI * 2); g.fill();
+          }
+          g.strokeStyle = f.color; g.globalAlpha = 0.25 + k * 0.5; g.lineWidth = 1.4;
+          g.beginPath(); g.arc(h.x, h.y - 4, 16 * (1 - k) + 4, 0, Math.PI * 2); g.stroke();
+          g.globalAlpha = 0.3 + k * 0.7;
           g.beginPath(); g.arc(h.x, h.y - 4, 2 + k * 6, 0, Math.PI * 2); g.fill();
+          g.fillStyle = '#ffffff'; g.globalAlpha = k * 0.9;
+          g.beginPath(); g.arc(h.x, h.y - 4, 1 + k * 2.4, 0, Math.PI * 2); g.fill();
         } else if (f.type === 'txt') {
-          const y = f.y - k * 16;
+          const y = f.y - ease * 16;
+          // pop-in: overshoot scale that settles (easeOutBack)
+          const u = Math.min(1, f.t / 170), back = 1 + 2.2 * Math.pow(u - 1, 3) + 1.2 * Math.pow(u - 1, 2);
+          const size = (f.size || (f.big ? 17 : 10)) * (0.55 + 0.45 * back);
           g.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;
           if (f.glow) { g.shadowColor = f.glow; g.shadowBlur = 6; }
-          txt(f.text, f.x, y, f.size || (f.big ? 17 : 10), f.color, 'center', true);
+          txt(f.text, f.x, y, size, f.color, 'center', true);
           g.shadowBlur = 0;
         }
         g.restore();
@@ -2481,7 +2637,7 @@
         txt('SUPER', BW / 2 + 16 - (1 - slide) * 60, BH * 0.42 - 14, 8, s.color);
         g.restore();
       }
-      if (t > 800 && t < 1250) {
+      if (dt > 0 && t > 800 && t < 1250) {
         // charge: particles converge to the player
         for (let i = 0; i < 3; i++) B.fx.push({ type: 'pt', x: PX + rand(160) - 80, y: PY - 60 + rand(120) - 60, vx: 0, vy: 0, color: s.color, t: 0, dur: 250 });
       }
