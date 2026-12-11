@@ -50,17 +50,17 @@
     const [h, s, l] = hexToHsl(base);
     const toward = (target, k) => h + ((((target - h) % 360) + 540) % 360 - 180) * k;
     const r = [
-      hslToHex(toward(240, 0.2), s * 1.05 + 0.05, l * 0.4),
-      hslToHex(toward(240, 0.1), s * 1.02 + 0.03, l * 0.68),
+      hslToHex(toward(240, 0.25), s * 1.1 + 0.06, l * 0.3),
+      hslToHex(toward(240, 0.12), s * 1.04 + 0.03, l * 0.6),
       base,
-      hslToHex(toward(55, 0.08), s * 0.95, l + (1 - l) * 0.3),
-      hslToHex(toward(55, 0.14), s * 0.8, l + (1 - l) * 0.6),
+      hslToHex(toward(55, 0.08), s * 0.9, l + (1 - l) * 0.42),
+      hslToHex(toward(55, 0.14), s * 0.65, l + (1 - l) * 0.78),
     ];
     rampCache.set(base, r);
     return r;
   }
 
-  const OUTLINE = '#141626';
+  const OUTLINE = '#0c0f22';
 
   /* rows: array of strings (material chars, '.' transparent, 'K' outline)
    * mats: char → { c: base, g: group, glow: bool, tone: offset }
@@ -240,7 +240,7 @@
       if (!m) continue;
       if (m.glow) { put(x, y, m.c); continue; }
       const rp = ramp(m.c);
-      let tone = 0.35 + c.dif * 4.1 + (0.5 - y / H) * 0.5;
+      let tone = -0.15 + c.dif * 5.0 + (0.5 - y / H) * 0.5;
       // a part in front (later shape) right next to this pixel: seam / contact shadow
       for (const [dx, dy] of N4) {
         const n = at(x + dx, y + dy);
@@ -249,7 +249,7 @@
         break;
       }
       const ti = Math.max(0, Math.min(4, Math.round(tone)));
-      if ((m.spec || 0) > 0 && c.sp * m.spec > 0.5 && ti >= 3) put(x, y, shadeHex(rp[4], 34));
+      if ((m.spec || 0) > 0 && c.sp * m.spec > 0.42 && ti >= 3) put(x, y, shadeHex(rp[4], 70));
       else put(x, y, rp[ti]);
     }
     return { w, h, data };
@@ -284,13 +284,13 @@
         { id: 'mark', slot: 'cls', pivot: [32, 44], body: true, shapes: [
           ['p', 'C', [[29, 44], [35, 44], [36, 53], [28, 53]]], ['l', 'c', 31, 46, 31, 52, 1], ['l', 'c', 34, 46, 34, 52, 1]] },
         { id: 'head', slot: 'head', pivot: [32, 25], body: true, shapes: [
-          ['r', 'U', 27, 22, 37, 27],
-          ['e', 'N', 32, 14, 13.5, 12], ['r', 'B', 28, 3, 32, 12],
-          ['p', 'W', [[30, 12], [46, 12], [45, 24], [33, 25]]],
-          ['r', 'V', 34, 16, 45, 18], ['k', 'K', 33, 15, 46, 15, 1], ['k', 'K', 33, 19, 46, 19, 1],
-          ['r', 'N', 35, 21, 44, 24]] },
+          ['r', 'U', 28, 22, 36, 27],
+          ['e', 'N', 32, 14, 11.5, 11], ['r', 'B', 29, 4, 32, 12],
+          ['p', 'W', [[30, 12], [44, 12], [43, 24], [33, 25]]],
+          ['r', 'V', 34, 16, 43, 18], ['k', 'K', 33, 15, 44, 15, 1], ['k', 'K', 33, 19, 44, 19, 1],
+          ['r', 'N', 35, 21, 42, 24]] },
         { id: 'nearArm', slot: 'arms', pivot: [44, 31], body: true, shapes: [
-          ['e', 'W', 45, 29, 9.5, 7.5], ['e', 'R', 45, 27, 6.5, 2.2], ['l', 'B', 38, 33, 52, 33, 1],
+          ['e', 'W', 45, 28, 11, 8.5], ['e', 'R', 45, 25, 7.5, 2.6], ['l', 'B', 37, 33, 53, 33, 1],
           ['r', 'U', 43, 34, 50, 39], ['p', 'W', [[48, 33], [56, 34], [57, 41], [48, 41]]], ['l', 'R', 51, 34, 51, 41, 1], ['e', 'U', 58.5, 38.5, 3, 3]] },
       ],
     },
@@ -299,9 +299,9 @@
       hand: [57, 38], hip: [32, 45],
       parts: [
         { id: 'cloak', slot: 'cls', pivot: [24, 28], body: true, shapes: [
-          ['p', 'C', [[17, 26], [31, 26], [29, 56], [8, 61], [12, 44]]],
-          ['p', 'B', [[12, 44], [17, 28], [20, 29], [15, 54], [9, 60]]],
-          ['l', 'c', 20, 34, 15, 58, 1], ['l', 'c', 25, 32, 22, 56, 1]] },
+          ['p', 'C', [[16, 26], [31, 26], [30, 58], [6, 63], [11, 44]]],
+          ['p', 'B', [[11, 44], [16, 28], [20, 29], [14, 56], [7, 62]]],
+          ['l', 'c', 20, 34, 14, 60, 1], ['l', 'c', 25, 32, 22, 58, 1]] },
         { id: 'farArm', slot: 'arms', pivot: [21, 32], body: true, shapes: [
           ['r', 'U', 19, 32, 24, 44], ['e', 'W', 21.5, 45, 3, 2.5]] },
         { id: 'farLeg', slot: 'legs', pivot: [27, 46], shapes: [
@@ -315,10 +315,10 @@
           ['r', 'L', 23, 43, 42, 45], ['r', 'G', 31, 43, 34, 45], ['r', 'L', 38, 45, 41, 49],
           ['e', 'C', 32, 28, 11, 4.5], ['l', 'B', 23, 29, 41, 29, 1]] },
         { id: 'head', slot: 'head', pivot: [32, 27], body: true, shapes: [
-          ['e', 'N', 32, 17, 13, 12.5], ['p', 'N', [[25, 9], [33, 2], [41, 9]]],
-          ['l', 'c', 22, 12, 24, 25, 1],
-          ['e', 'U', 36.5, 19, 7.5, 6.5],
-          ['r', 'V', 34, 18, 35, 19], ['r', 'V', 39, 18, 40, 19]] },
+          ['e', 'N', 32, 17, 11.5, 11.5], ['p', 'N', [[26, 9], [33, 3], [40, 9]]],
+          ['l', 'c', 23, 12, 25, 25, 1],
+          ['e', 'U', 36, 19, 6.5, 6],
+          ['r', 'V', 34, 18, 35, 19], ['r', 'V', 38, 18, 39, 19]] },
         { id: 'nearArm', slot: 'arms', pivot: [42, 32], body: true, shapes: [
           ['e', 'W', 42, 32, 5.5, 4.5], ['r', 'U', 43, 34, 49, 39], ['p', 'W', [[48, 34], [55, 35], [56, 41], [48, 41]]], ['e', 'U', 57.5, 38, 3, 3]] },
       ],
@@ -328,14 +328,14 @@
       hand: [57, 37], hip: [32, 44],
       parts: [
         { id: 'coatTails', slot: 'chest', pivot: [32, 40], body: true, shapes: [
-          ['p', 'N', [[19, 40], [29, 40], [27, 62], [12, 62]]], ['p', 'N', [[35, 40], [45, 40], [52, 62], [37, 62]]],
-          ['l', 'B', 18, 44, 13, 61, 1], ['l', 'B', 46, 44, 51, 61, 1]] },
+          ['p', 'N', [[18, 40], [29, 40], [27, 63], [10, 63]]], ['p', 'N', [[35, 40], [46, 40], [54, 63], [37, 63]]],
+          ['l', 'B', 17, 44, 11, 62, 1], ['l', 'B', 47, 44, 53, 62, 1]] },
         { id: 'boots', slot: 'legs', pivot: [32, 58], shapes: [
           ['r', 'U', 26, 58, 31, 62], ['r', 'U', 33, 58, 38, 62]] },
         { id: 'farArm', slot: 'arms', pivot: [18, 33], body: true, shapes: [
           ['r', 'N', 15, 33, 21, 44], ['e', 'U', 18, 46, 3, 2.5]] },
         { id: 'bond', slot: 'cls', pivot: [18, 33], body: true, follow: 'farArm', shapes: [
-          ['r', 'E', 15, 42, 21, 43]] },
+          ['r', 'E', 14, 41, 22, 44], ['e', 'G', 18, 39, 2, 2]] },
         { id: 'torso', slot: 'chest', pivot: [32, 44], body: true, shapes: [
           ['p', 'N', [[22, 28], [42, 28], [44, 45], [20, 45]]],
           ['p', 'N', [[21, 44], [43, 44], [47, 59], [17, 59]]],
@@ -343,9 +343,9 @@
           ['l', 'G', 23, 31, 33, 41, 1.4], ['l', 'G', 41, 31, 31, 41, 1.4], ['e', 'E', 32, 35, 2, 2],
           ['r', 'G', 22, 44, 42, 45]] },
         { id: 'head', slot: 'head', pivot: [32, 27], body: true, shapes: [
-          ['p', 'W', [[22, 27], [25, 14], [31, 2], [38, 10], [43, 22], [42, 28], [23, 28]]],
-          ['l', 'G', 30, 4, 26, 21, 1.2], ['l', 'G', 33, 6, 39, 19, 1],
-          ['e', 'N', 35, 19, 6.5, 5.5], ['r', 'V', 32, 18, 40, 19]] },
+          ['p', 'W', [[24, 27], [26, 14], [31, 1], [37, 10], [41, 22], [40, 28], [25, 28]]],
+          ['l', 'G', 30, 4, 27, 21, 1.2], ['l', 'G', 33, 6, 38, 19, 1],
+          ['e', 'N', 34, 19, 6, 5.5], ['r', 'V', 31, 18, 38, 19]] },
         { id: 'farShoulder', slot: 'arms', pivot: [18, 33], body: true, follow: 'farArm', shapes: [
           ['e', 'W', 20, 31, 6.5, 4.5]] },
         { id: 'nearArm', slot: 'arms', pivot: [44, 32], body: true, shapes: [
@@ -417,7 +417,7 @@
     ],
     nearArm: [
       // oversized pauldron
-      [['e', 'W', 45, 27, 12, 9], ['e', 'R', 45, 24, 8, 3], ['l', 'G', 36, 31, 54, 31, 1.4]],
+      [['e', 'W', 45, 27, 10, 7.5], ['e', 'R', 45, 24, 7, 2.6], ['l', 'G', 37, 31, 53, 31, 1.4]],
       // shoulder spikes
       [['p', 'G', [[39, 26], [36, 16], [44, 23]]], ['p', 'G', [[46, 24], [47, 14], [52, 24]]]],
       // gauntlet bands
@@ -426,7 +426,7 @@
       [['p', 'B', [[42, 24], [54, 18], [50, 28]]], ['l', 'G', 44, 25, 52, 20, 1]],
     ],
     farArm: [
-      [['e', 'W', 18, 29, 10, 8], ['l', 'G', 11, 33, 25, 33, 1.2]],
+      [['e', 'W', 18, 29, 8.5, 7], ['l', 'G', 12, 33, 24, 33, 1.2]],
       [['p', 'G', [[14, 27], [10, 18], [18, 24]]]],
       [['l', 'R', 13, 36, 20, 36, 1.6], ['l', 'G', 13, 40, 20, 40, 1.6]],
       [['p', 'B', [[20, 25], [27, 18], [24, 29]]]],
@@ -622,8 +622,7 @@
     if (!variants) return [];
     const idx = armorHash(look.seed + ':' + part.slot) % variants.length;
     const shapes = [...variants[idx]];
-    // exotics layer a second variant for a bigger, more distinctive silhouette
-    if (look.exotic) shapes.push(...variants[(idx + 2) % variants.length]);
+    // exotics get the theme motif + glowing accent below (kept readable, not double-stacked)
     const theme = look.theme || themeFromName(look.seed);
     if (theme && THEME_DECOR[theme] && THEME_DECOR[theme][part.id]) shapes.push(...THEME_DECOR[theme][part.id]);
     shapes.push(...setMotifShapes(part, look.setSeed));
@@ -637,12 +636,22 @@
     const shapes = [...part.shapes, ...partDecorShapes(part, slotLook && slotLook[part.slot])];
     return shadeLit(64, 64, shapes, guardianMats(key, elementColor, slotPal && slotPal[part.slot]));
   }
-  // Whole guardian at rest: parts overlaid back to front
+  // Whole guardian at rest: ground shadow, then parts overlaid back to front
   function composeGuardian(key, elementColor, slotPal, slotLook) {
     let out = null;
     for (const part of GUARDIANS[key].parts) {
       const img = shadePart(key, part.id, elementColor, slotPal, slotLook);
-      if (!out) out = { w: img.w, h: img.h, data: new Uint8ClampedArray(img.data.length) };
+      if (!out) {
+        out = { w: img.w, h: img.h, data: new Uint8ClampedArray(img.data.length) };
+        // flat dark ground shadow (the reference art's grounding ellipse)
+        for (let y = 0; y < out.h; y++) for (let x = 0; x < out.w; x++) {
+          const dx = (x - 33) / 21, dy = (y - 64.5) / 2.6;
+          if (dx * dx + dy * dy <= 1) {
+            const i = (y * out.w + x) * 4;
+            out.data[i] = 10; out.data[i + 1] = 12; out.data[i + 2] = 28; out.data[i + 3] = 170;
+          }
+        }
+      }
       for (let i = 0; i < img.data.length; i += 4) if (img.data[i + 3]) out.data.set(img.data.subarray(i, i + 4), i);
     }
     return out;
