@@ -620,26 +620,28 @@
     c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(img.data), img.w, img.h), 0, 0);
     return c;
   }
-  // Menu / cut-in sprite: all parts composited at rest. slotPal re-skins armor slots (future set looks).
-  function guardianSprite(cls, element, slotPal) {
+  // Menu / cut-in sprite: all parts composited at rest. slotPal re-skins armor slots by color;
+  // slotLook ({ slot: { seed, exotic } }) gives each equipped piece its own shape variant.
+  function guardianSprite(cls, element, slotPal, slotLook) {
     const key = PixelArt.CLASS_KEYS[cls] || 'titan';
     const el = ELEMENT_COLORS[element] || ELEMENT_COLORS.light;
-    const ck = `gf:${key}:${element}:${JSON.stringify(slotPal || {})}`;
-    if (!cache.has(ck)) cache.set(ck, imgToCanvas(PixelArt.composeGuardian(key, el, slotPal)));
+    const ck = `gf:${key}:${element}:${JSON.stringify(slotPal || {})}:${JSON.stringify(slotLook || {})}`;
+    if (!cache.has(ck)) cache.set(ck, imgToCanvas(PixelArt.composeGuardian(key, el, slotPal, slotLook)));
     return cache.get(ck);
   }
   /* Battle rig: one shaded layer per part (own outline) + joints, for animation.
-   * Layers are 66px (1px pad): draw at (-1, -1) so part coordinates match the shapes. */
-  function guardianRig(cls, element, slotPal) {
+   * Layers are 66px (1px pad): draw at (-1, -1) so part coordinates match the shapes.
+   * Decor shapes belong to their part layer, so they follow the rig motion. */
+  function guardianRig(cls, element, slotPal, slotLook) {
     const key = PixelArt.CLASS_KEYS[cls] || 'titan';
     const el = ELEMENT_COLORS[element] || ELEMENT_COLORS.light;
-    const ck = `rig:${key}:${element}:${JSON.stringify(slotPal || {})}`;
+    const ck = `rig:${key}:${element}:${JSON.stringify(slotPal || {})}:${JSON.stringify(slotLook || {})}`;
     if (cache.has(ck)) return cache.get(ck);
     const G = PixelArt.GUARDIANS[key];
     const rig = {
       key, hand: G.hand, hip: G.hip, w: 66, h: 66,
-      layers: G.parts.map(p => ({ ...p, canvas: imgToCanvas(PixelArt.shadePart(key, p.id, el, slotPal)) })),
-      sprite: guardianSprite(cls, element, slotPal),
+      layers: G.parts.map(p => ({ ...p, canvas: imgToCanvas(PixelArt.shadePart(key, p.id, el, slotPal, slotLook)) })),
+      sprite: guardianSprite(cls, element, slotPal, slotLook),
     };
     cache.set(ck, rig);
     return rig;
@@ -958,7 +960,9 @@
   // Dominant non-background color of an item icon (used to color armor / ghost sprites
   // after the equipped items). Corners are treated as the icon background.
   const colorCache = new Map();
-  async function iconColor(url) {
+  // Dominant icon colors: [main, accent] — accent is the strongest bucket with a clearly
+  // different hue (the trim / glow color of the piece), used for decor motifs.
+  async function iconColors(url) {
     if (colorCache.has(url)) return colorCache.get(url);
     const p = (async () => {
       const im = await loadImage(url, true);
@@ -981,17 +985,29 @@
         bk.n++; bk.r += r; bk.g += gg; bk.b += b;
         buckets.set(key, bk);
       }
-      let best = null;
-      for (const bk of buckets.values()) if (!best || bk.n > best.n) best = bk;
-      if (!best) return null;
       const hex = v => Math.round(v).toString(16).padStart(2, '0');
-      const raw = '#' + hex(best.r / best.n) + hex(best.g / best.n) + hex(best.b / best.n);
+      const toHex = bk => '#' + hex(bk.r / bk.n) + hex(bk.g / bk.n) + hex(bk.b / bk.n);
       // keep sprites readable: clamp lightness into a mid range
-      const [h, sat, l] = hexToHsl(raw);
-      return hslToHex(h, Math.min(sat, 0.75), Math.max(0.42, Math.min(0.78, l)));
-    })().catch(() => null);
+      const norm = raw => { const [h, sat, l] = hexToHsl(raw); return hslToHex(h, Math.min(sat, 0.75), Math.max(0.42, Math.min(0.78, l))); };
+      const sorted = [...buckets.values()].sort((a, b) => b.n - a.n);
+      if (!sorted.length) return [];
+      const main = norm(toHex(sorted[0]));
+      const [mh, ms] = hexToHsl(main);
+      let accent = null;
+      for (const bk of sorted.slice(1)) {
+        if (bk.n < sorted[0].n * 0.12) break;
+        const cand = norm(toHex(bk));
+        const [ch, cs] = hexToHsl(cand);
+        const dh = Math.min(Math.abs(ch - mh), 360 - Math.abs(ch - mh));
+        if ((dh > 40 && cs > 0.25) || (ms < 0.2 && cs > 0.4)) { accent = cand; break; }
+      }
+      return accent ? [main, accent] : [main];
+    })().catch(() => []);
     colorCache.set(url, p);
     return p;
+  }
+  async function iconColor(url) {
+    return (await iconColors(url))[0] || null;
   }
   // Guardian palette override from equipped armor icons { head, chest, cls }
   async function armorPalette(urls) {
@@ -1004,21 +1020,30 @@
     return o;
   }
 
-  /* Per-slot look from the equipped armor icons (API images): each slot's dominant icon color re-skins
-   * that slot's main material on the rig. Dark materials (hoods / coats) keep a dark value. */
+  /* Per-slot look from the equipped armor icons (API images): each slot's dominant icon color
+   * re-skins that slot's main material, and the icon's accent color drives the decor motifs
+   * (X = accent, Y = glowing accent). Dark materials (hoods / coats) keep a dark value. */
   const SLOT_MAT = {
     titan: { head: 'W', arms: 'W', chest: 'W', legs: 'W', cls: 'C' },
     hunter: { head: 'N', arms: 'W', chest: 'N', legs: 'W', cls: 'C' },
-    warlock: { head: 'W', arms: 'W', chest: 'N', legs: 'U' },
+    warlock: { head: 'W', arms: 'W', chest: 'N', legs: 'U', cls: null },
   };
   async function guardianSlotPal(cls, urls) {
     const map = SLOT_MAT[PixelArt.CLASS_KEYS[cls] || 'titan'];
     const out = {};
     await Promise.all(Object.entries(map).map(async ([slot, mat]) => {
-      const c = urls[slot] ? await iconColor(urls[slot]) : null;
-      if (!c) return;
-      const [hh, ss] = hexToHsl(c);
-      out[slot] = { [mat]: mat === 'N' || mat === 'U' ? hslToHex(hh, Math.min(ss, 0.45), 0.2) : c };
+      const [main, accent] = urls[slot] ? await iconColors(urls[slot]) : [];
+      if (!main) return;
+      const entry = {};
+      if (mat) {
+        const [hh, ss] = hexToHsl(main);
+        entry[mat] = mat === 'N' || mat === 'U' ? hslToHex(hh, Math.min(ss, 0.45), 0.2) : main;
+      }
+      const acc = accent || main;
+      entry.X = acc;
+      const [ah, as] = hexToHsl(acc);
+      entry.Y = hslToHex(ah, Math.min(1, as + 0.25), 0.68);
+      out[slot] = entry;
     }));
     return out;
   }

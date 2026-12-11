@@ -360,8 +360,11 @@
     const p = { ...GUARDIANS[key].pal, ...(override || {}) };
     const m = { V: { c: shadeHex(elementColor, 50), glow: true }, E: { c: elementColor, glow: true }, c: { c: shadeHex(p.C, -30), g: 'C' } };
     for (const k of ['W', 'R', 'N', 'U', 'G', 'B', 'C', 'L', 'S']) if (p[k]) m[k] = { c: p[k] };
+    // X = per-piece accent color from the armor icon, Y = its glowing version (decor / motifs)
+    m.X = { c: p.X || p.G || '#d8a830' };
+    m.Y = { c: p.Y || elementColor, glow: true };
     // shiny armor plates / trim get specular pixels; cloth and undersuit stay matte
-    for (const k of ['W', 'G', 'S', 'B', 'R']) if (m[k]) m[k].spec = k === 'G' || k === 'S' ? 1 : 0.8;
+    for (const k of ['W', 'G', 'S', 'B', 'R', 'X']) if (m[k]) m[k].spec = k === 'G' || k === 'S' || k === 'X' ? 1 : 0.8;
     return m;
   }
   const partCache = new Map();
@@ -370,17 +373,275 @@
     if (!partCache.has(ck)) partCache.set(ck, rasterize(64, 64, GUARDIANS[key].parts.find(p => p.id === id).shapes));
     return partCache.get(ck);
   }
+  /* ---- per-piece shape variants ----
+   * slotLook: { head: { seed, exotic }, arms: {...}, ... } — seed is the armor piece's name/hash.
+   * The seed hashes (deterministically) to one decor variant per slot, layered onto the base part
+   * shapes, so every armor piece gets its own silhouette and the same piece always looks the same.
+   * Exotics (exotic: true) get an extra glowing accent on top. No seed → plain base part. */
+  function armorHash(seed) {
+    let h = 2166136261;
+    const s = String(seed);
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  // Decor shape sets per part id. Coordinates follow the base parts above (64px, facing right).
+  const PART_DECOR = {
+    head: [
+      // crest fin
+      [['p', 'R', [[27, 8], [32, -2], [37, 8], [34, 10], [30, 10]]], ['l', 'G', 32, 0, 32, 9, 1]],
+      // horns
+      [['p', 'G', [[22, 10], [13, 2], [16, 14]]], ['p', 'G', [[42, 10], [51, 2], [48, 14]]]],
+      // antenna + visor band
+      [['l', 'B', 26, 8, 20, -2, 1.4], ['e', 'E', 19, -3, 2, 2], ['r', 'G', 30, 11, 46, 12]],
+      // mohawk spikes
+      [['p', 'R', [[24, 9], [26, 0], [29, 8]]], ['p', 'R', [[29, 7], [32, -2], [35, 7]]], ['p', 'R', [[34, 8], [38, 1], [40, 9]]]],
+      // side fins / ear guards
+      [['p', 'B', [[21, 14], [13, 18], [20, 23]]], ['p', 'B', [[43, 14], [51, 18], [44, 23]]], ['r', 'G', 31, 6, 33, 11]],
+    ],
+    torso: [
+      // glowing emblem diamond
+      [['p', 'G', [[32, 30], [37, 35], [32, 41], [27, 35]]], ['e', 'E', 32, 35, 2, 2.6]],
+      // horizontal plate lines
+      [['l', 'G', 24, 32, 41, 32, 1.4], ['l', 'B', 24, 36, 41, 36, 1.4], ['l', 'G', 25, 40, 40, 40, 1.4]],
+      // high collar
+      [['p', 'R', [[23, 30], [27, 23], [32, 28], [37, 23], [42, 30], [38, 32], [32, 30], [26, 32]]]],
+      // diagonal sash
+      [['l', 'R', 25, 30, 41, 42, 3.4], ['l', 'G', 25, 32, 39, 42, 1]],
+      // chevron plates
+      [['p', 'B', [[25, 31], [32, 36], [40, 31], [40, 34], [32, 39], [25, 34]]], ['e', 'E', 32, 33, 1.6, 1.6]],
+    ],
+    coatTails: [
+      [['l', 'G', 17, 58, 26, 58, 1.4], ['l', 'G', 38, 58, 50, 58, 1.4]],
+      [['p', 'B', [[14, 62], [19, 54], [24, 62]]], ['p', 'B', [[40, 62], [45, 54], [50, 62]]]],
+      [['l', 'R', 15, 60, 25, 52, 1.4], ['l', 'R', 49, 60, 39, 52, 1.4]],
+    ],
+    nearArm: [
+      // oversized pauldron
+      [['e', 'W', 45, 27, 12, 9], ['e', 'R', 45, 24, 8, 3], ['l', 'G', 36, 31, 54, 31, 1.4]],
+      // shoulder spikes
+      [['p', 'G', [[39, 26], [36, 16], [44, 23]]], ['p', 'G', [[46, 24], [47, 14], [52, 24]]]],
+      // gauntlet bands
+      [['l', 'G', 49, 34, 49, 41, 1.6], ['l', 'R', 53, 34, 53, 41, 1.6], ['e', 'B', 45, 29, 6, 4]],
+      // arm fin
+      [['p', 'B', [[42, 24], [54, 18], [50, 28]]], ['l', 'G', 44, 25, 52, 20, 1]],
+    ],
+    farArm: [
+      [['e', 'W', 18, 29, 10, 8], ['l', 'G', 11, 33, 25, 33, 1.2]],
+      [['p', 'G', [[14, 27], [10, 18], [18, 24]]]],
+      [['l', 'R', 13, 36, 20, 36, 1.6], ['l', 'G', 13, 40, 20, 40, 1.6]],
+      [['p', 'B', [[20, 25], [27, 18], [24, 29]]]],
+    ],
+    farShoulder: [
+      [['e', 'W', 20, 29, 9, 6.5], ['l', 'G', 13, 32, 27, 32, 1.2]],
+      [['p', 'G', [[16, 28], [13, 19], [21, 25]]]],
+      [['l', 'R', 14, 29, 26, 29, 1.6]],
+      [['p', 'B', [[23, 27], [30, 20], [27, 30]]]],
+    ],
+    nearLeg: [
+      // big knee guard
+      [['e', 'G', 41, 52, 5, 4.4], ['e', 'E', 41, 52, 1.8, 1.8]],
+      // shin spikes
+      [['p', 'B', [[45, 54], [52, 57], [45, 59]]], ['p', 'B', [[44, 48], [50, 50], [44, 52]]]],
+      // boot cuff + stripe
+      [['r', 'R', 35, 57, 48, 59], ['l', 'G', 38, 54, 38, 60, 1.4]],
+      // plate lines
+      [['l', 'B', 37, 48, 44, 48, 1.4], ['l', 'B', 37, 56, 45, 56, 1.4]],
+    ],
+    farLeg: [
+      [['e', 'G', 24, 52, 4.6, 4], ['e', 'E', 24, 52, 1.6, 1.6]],
+      [['p', 'B', [[19, 54], [12, 57], [19, 59]]]],
+      [['r', 'R', 18, 57, 29, 59], ['l', 'G', 22, 54, 22, 60, 1.4]],
+      [['l', 'B', 21, 48, 28, 48, 1.4], ['l', 'B', 20, 56, 27, 56, 1.4]],
+    ],
+    boots: [
+      [['p', 'W', [[26, 62], [27, 48], [31, 48], [31, 62]]], ['p', 'W', [[33, 62], [33, 48], [37, 48], [38, 62]]], ['r', 'G', 25, 57, 39, 59]],
+      [['p', 'B', [[26, 62], [28, 50], [31, 50], [31, 62]]], ['p', 'B', [[33, 62], [33, 50], [36, 50], [38, 62]]], ['e', 'E', 32, 54, 2, 2]],
+      [['l', 'R', 28, 48, 28, 61, 1.6], ['l', 'R', 36, 48, 36, 61, 1.6], ['l', 'G', 25, 60, 39, 60, 1.4]],
+      [['p', 'G', [[25, 62], [26, 52], [32, 56], [38, 52], [39, 62]]], ['l', 'B', 32, 56, 32, 62, 1.4]],
+    ],
+    mark: [
+      [['p', 'G', [[32, 45], [35, 49], [32, 53], [29, 49]]], ['e', 'E', 32, 49, 1.5, 1.5]],
+      [['l', 'G', 29, 47, 35, 47, 1.4], ['l', 'G', 29, 50, 35, 50, 1.4]],
+      [['p', 'B', [[28, 53], [32, 47], [36, 53], [32, 51]]]],
+      [['l', 'R', 30, 45, 30, 53, 1.8], ['l', 'G', 34, 45, 34, 53, 1.8]],
+      [['p', 'C', [[28, 44], [36, 44], [34, 56], [32, 53], [30, 56]]], ['e', 'G', 32, 48, 2, 2]],
+    ],
+    cloak: [
+      // diamond pattern
+      [['p', 'G', [[19, 36], [22, 40], [19, 44], [16, 40]]], ['p', 'G', [[16, 48], [19, 52], [16, 56], [13, 52]]]],
+      // torn hem triangles
+      [['p', 'B', [[9, 61], [14, 52], [18, 59]]], ['p', 'B', [[18, 58], [23, 50], [27, 57]]]],
+      // bold stripe
+      [['l', 'R', 24, 28, 15, 58, 3], ['l', 'G', 27, 28, 19, 57, 1.2]],
+      // shoulder clasp + trim
+      [['e', 'G', 27, 28, 3, 3], ['e', 'E', 27, 28, 1.4, 1.4], ['l', 'G', 12, 58, 28, 55, 1.4]],
+    ],
+    bond: [
+      [['r', 'E', 14, 41, 22, 44], ['e', 'G', 18, 39, 2.4, 2.4]],
+      [['p', 'G', [[15, 42], [12, 36], [18, 41]]], ['p', 'G', [[21, 42], [24, 36], [19, 41]]]],
+      [['e', 'E', 18, 42, 3.4, 3.4], ['e', 'G', 18, 42, 1.6, 1.6]],
+      [['r', 'G', 14, 40, 22, 41], ['r', 'R', 14, 44, 22, 45]],
+      [['p', 'B', [[14, 44], [18, 38], [22, 44], [18, 42]]], ['e', 'E', 18, 41, 1.5, 1.5]],
+    ],
+  };
+  // Extra glowing accent for exotics, per part id (drawn over the variant)
+  const PART_EXOTIC = {
+    head: [['e', 'E', 32, 4, 2.2, 2.2], ['l', 'E', 24, 13, 40, 13, 1]],
+    torso: [['e', 'E', 32, 35, 3, 3.6], ['l', 'E', 26, 42, 38, 42, 1]],
+    coatTails: [['l', 'E', 15, 61, 26, 61, 1], ['l', 'E', 38, 61, 50, 61, 1]],
+    nearArm: [['e', 'E', 45, 27, 3, 3]],
+    farArm: [['e', 'E', 18, 29, 2.6, 2.6]],
+    farShoulder: [['e', 'E', 20, 29, 2.6, 2.6]],
+    nearLeg: [['e', 'E', 41, 52, 2.4, 2.4]],
+    farLeg: [['e', 'E', 24, 52, 2.2, 2.2]],
+    boots: [['l', 'E', 25, 61, 39, 61, 1]],
+    mark: [['e', 'E', 32, 49, 2.2, 2.2]],
+    cloak: [['e', 'E', 20, 34, 2.4, 2.4], ['l', 'E', 13, 59, 27, 56, 1]],
+    bond: [['e', 'E', 18, 42, 3, 3]],
+  };
+  /* Theme motifs: the piece name's keywords steer the decor so the silhouette carries the
+   * armor's vibe (not an exact copy — pixel-art mood). X = icon accent, Y = icon glow. */
+  const THEME_KEYWORDS = [
+    ['storm', /雷|電|嵐|稲妻|霹靂|storm|thunder|arc/i],
+    ['flame', /炎|火|太陽|陽|灼|燃|鳳凰|不死鳥|solar|flame|phoenix/i],
+    ['frost', /氷|凍|雪|霜|極寒|stasis|frost|ice/i],
+    ['shadow', /影|闇|夜|月|冥|亡霊|幽|void|shadow|night|moon/i],
+    ['royal', /王|冠|玉座|皇帝|女王|royal|crown|king|queen/i],
+    ['dragon', /竜|龍|ドラゴン|dragon/i],
+    ['beast', /獣|狼|熊|虎|牙|爪|野性|beast|wolf|bear/i],
+    ['machine', /機械|機工|鋼鉄|歯車|回路|machine|mech|iron/i],
+    ['holy', /聖|天使|光輝|神聖|holy|angel|saint/i],
+    ['death', /死|骸|骨|墓|屍|death|skull|grave/i],
+    ['star', /星|宇宙|虚空|銀河|彗星|star|cosmos|void/i],
+    ['nature', /森|葉|花|蔦|strand|nature|thorn/i],
+    ['sea', /海|潮|波|深淵|sea|tide|abyss/i],
+  ];
+  function themeFromName(name) {
+    const s = String(name || '');
+    for (const [theme, re] of THEME_KEYWORDS) if (re.test(s)) return theme;
+    return null;
+  }
+  // Motif shapes per theme, keyed by part id (head / torso / arms / class item carry the theme)
+  const THEME_DECOR = {
+    storm: { head: [['p', 'Y', [[34, -4], [28, 6], [32, 6], [29, 14], [38, 3], [34, 3]]]],
+      torso: [['p', 'Y', [[34, 29], [29, 37], [32, 37], [30, 43], [37, 34], [34, 34]]]],
+      nearArm: [['p', 'Y', [[48, 20], [43, 29], [46, 29], [44, 35], [51, 27], [48, 27]]]],
+      cloak: [['p', 'Y', [[22, 34], [17, 44], [20, 44], [18, 52], [25, 41], [22, 41]]]],
+      mark: [['p', 'Y', [[33, 45], [30, 50], [32, 50], [31, 54], [35, 49], [33, 49]]]],
+      bond: [['p', 'Y', [[19, 37], [16, 43], [18, 43], [17, 47], [21, 41], [19, 41]]]] },
+    flame: { head: [['p', 'X', [[24, 10], [22, -2], [28, 6]]], ['p', 'Y', [[32, 8], [32, -5], [37, 7]]], ['p', 'X', [[40, 10], [43, 0], [37, 7]]]],
+      torso: [['p', 'X', [[27, 40], [32, 30], [37, 40], [32, 37]]], ['e', 'Y', 32, 37, 2, 3]],
+      nearArm: [['p', 'X', [[40, 26], [38, 16], [45, 23]]], ['p', 'Y', [[47, 24], [48, 15], [52, 24]]]],
+      cloak: [['p', 'X', [[12, 60], [16, 48], [20, 58]]], ['p', 'Y', [[19, 57], [23, 47], [26, 56]]]],
+      mark: [['p', 'Y', [[29, 53], [32, 45], [35, 53], [32, 50]]]],
+      bond: [['p', 'Y', [[15, 43], [18, 36], [21, 43], [18, 41]]]] },
+    frost: { head: [['p', 'X', [[24, 9], [20, -3], [28, 5]]], ['p', 'Y', [[34, 6], [36, -4], [40, 7]]]],
+      torso: [['p', 'X', [[32, 29], [36, 36], [32, 43], [28, 36]]], ['l', 'Y', 32, 30, 32, 42, 1]],
+      nearArm: [['p', 'X', [[42, 25], [40, 15], [47, 22]]], ['p', 'Y', [[49, 24], [52, 16], [54, 26]]]],
+      cloak: [['p', 'X', [[15, 52], [19, 42], [22, 52]]], ['l', 'Y', 18, 44, 18, 54, 1]],
+      mark: [['p', 'X', [[32, 45], [35, 50], [32, 54], [29, 50]]]],
+      bond: [['p', 'X', [[15, 43], [18, 37], [21, 43]]]] },
+    shadow: { head: [['p', 'N', [[20, 16], [24, 2], [32, 8], [40, 2], [44, 16], [40, 12], [32, 15], [24, 12]]], ['e', 'Y', 40, 8, 2.4, 2.4], ['e', 'N', 41, 7, 2, 2]],
+      torso: [['e', 'Y', 36, 33, 3, 3], ['e', 'N', 37, 32, 2.6, 2.6]],
+      nearArm: [['p', 'N', [[38, 27], [44, 18], [50, 27], [44, 24]]]],
+      cloak: [['e', 'Y', 20, 38, 3.4, 3.4], ['e', 'C', 21, 37, 3, 3]],
+      mark: [['e', 'Y', 32, 49, 2.6, 2.6], ['e', 'C', 33, 48, 2.2, 2.2]],
+      bond: [['e', 'Y', 18, 42, 2.6, 2.6], ['e', 'N', 19, 41, 2.2, 2.2]] },
+    royal: { head: [['p', 'X', [[23, 10], [23, 2], [28, 7], [32, 0], [36, 7], [41, 2], [41, 10]]], ['e', 'Y', 32, 8, 1.8, 1.8]],
+      torso: [['p', 'X', [[27, 32], [32, 38], [37, 32], [37, 41], [27, 41]]], ['e', 'Y', 32, 36, 2, 2]],
+      nearArm: [['e', 'X', 45, 26, 8, 5], ['e', 'Y', 45, 24, 2, 2]],
+      cloak: [['l', 'X', 13, 58, 27, 55, 2], ['e', 'Y', 20, 44, 2.4, 2.4]],
+      mark: [['p', 'X', [[28, 46], [32, 52], [36, 46], [36, 53], [28, 53]]]],
+      bond: [['r', 'X', 14, 40, 22, 43], ['e', 'Y', 18, 41, 1.8, 1.8]] },
+    dragon: { head: [['p', 'X', [[23, 11], [12, 0], [15, 15]]], ['p', 'X', [[41, 11], [52, 0], [49, 15]]], ['l', 'Y', 30, 9, 34, 9, 1.4]],
+      torso: [['p', 'X', [[24, 31], [32, 36], [40, 31], [38, 42], [26, 42]]], ['l', 'Y', 28, 38, 36, 38, 1.2]],
+      nearArm: [['p', 'X', [[40, 25], [34, 14], [46, 21]]], ['p', 'X', [[48, 23], [50, 12], [54, 23]]]],
+      cloak: [['p', 'X', [[14, 44], [22, 36], [24, 50], [16, 56]]]],
+      mark: [['p', 'X', [[29, 45], [32, 52], [35, 45], [35, 53], [29, 53]]]],
+      bond: [['p', 'X', [[15, 43], [13, 36], [18, 41]]], ['p', 'X', [[21, 43], [23, 36], [18, 41]]]] },
+    beast: { head: [['p', 'X', [[23, 10], [21, 0], [28, 7]]], ['p', 'X', [[41, 10], [43, 0], [36, 7]]]],
+      torso: [['l', 'X', 27, 31, 30, 40, 1.6], ['l', 'X', 32, 31, 35, 40, 1.6], ['l', 'X', 37, 31, 40, 40, 1.6]],
+      nearArm: [['p', 'X', [[50, 34], [57, 31], [52, 38]]], ['p', 'X', [[51, 39], [58, 39], [52, 43]]]],
+      cloak: [['l', 'X', 17, 36, 14, 54, 2], ['l', 'X', 23, 34, 20, 52, 2]],
+      mark: [['l', 'X', 30, 46, 31, 52, 1.4], ['l', 'X', 34, 46, 35, 52, 1.4]],
+      bond: [['p', 'X', [[15, 43], [14, 37], [18, 41]]], ['p', 'X', [[21, 43], [22, 37], [18, 41]]]] },
+    machine: { head: [['l', 'B', 25, 8, 19, -3, 1.4], ['e', 'Y', 18, -4, 2, 2], ['r', 'X', 29, 10, 35, 12]],
+      torso: [['e', 'X', 32, 36, 4.4, 4.4], ['e', 'N', 32, 36, 2, 2], ['l', 'Y', 32, 31, 32, 41, 1]],
+      nearArm: [['r', 'X', 48, 33, 56, 36], ['e', 'Y', 52, 38, 2, 2]],
+      cloak: [['l', 'X', 18, 32, 14, 56, 1.6], ['e', 'Y', 16, 44, 2, 2]],
+      mark: [['e', 'X', 32, 49, 3, 3], ['e', 'Y', 32, 49, 1.4, 1.4]],
+      bond: [['r', 'X', 14, 40, 22, 43], ['e', 'Y', 18, 41, 1.6, 1.6]] },
+    holy: { head: [['e', 'Y', 32, 0, 7, 2.2], ['e', 'N', 32, 0, 5, 1.2]],
+      torso: [['l', 'Y', 32, 30, 32, 42, 2], ['l', 'Y', 27, 34, 37, 34, 2]],
+      nearArm: [['e', 'Y', 45, 24, 6, 2], ['e', 'W', 45, 24, 4, 1]],
+      cloak: [['l', 'Y', 20, 34, 20, 54, 1.6], ['l', 'Y', 15, 42, 25, 42, 1.6]],
+      mark: [['l', 'Y', 32, 45, 32, 53, 1.6], ['l', 'Y', 29, 48, 35, 48, 1.6]],
+      bond: [['e', 'Y', 18, 39, 4.4, 1.6]] },
+    death: { head: [['e', 'W', 32, 9, 6, 5], ['r', 'N', 28, 8, 30, 11], ['r', 'N', 34, 8, 36, 11]],
+      torso: [['l', 'W', 27, 32, 37, 40, 1.8], ['l', 'W', 37, 32, 27, 40, 1.8], ['e', 'Y', 32, 36, 1.8, 1.8]],
+      nearArm: [['p', 'W', [[42, 26], [45, 17], [49, 26]]], ['r', 'N', 44, 23, 46, 25]],
+      cloak: [['e', 'W', 19, 42, 4, 4], ['r', 'N', 16, 41, 18, 44], ['r', 'N', 20, 41, 22, 44]],
+      mark: [['e', 'W', 32, 49, 3, 3], ['r', 'N', 30, 48, 31, 50], ['r', 'N', 33, 48, 34, 50]],
+      bond: [['e', 'W', 18, 41, 3, 3], ['r', 'N', 16, 40, 17, 42], ['r', 'N', 19, 40, 20, 42]] },
+    star: { head: [['p', 'Y', [[32, -5], [34, 1], [40, 1], [35, 5], [37, 11], [32, 7], [27, 11], [29, 5], [24, 1], [30, 1]]]],
+      torso: [['p', 'Y', [[32, 30], [34, 34], [38, 34], [35, 37], [36, 41], [32, 39], [28, 41], [29, 37], [26, 34], [30, 34]]]],
+      nearArm: [['e', 'Y', 45, 25, 2.6, 2.6], ['l', 'Y', 40, 25, 50, 25, 1], ['l', 'Y', 45, 20, 45, 30, 1]],
+      cloak: [['e', 'Y', 19, 40, 2.2, 2.2], ['e', 'Y', 15, 50, 1.6, 1.6], ['e', 'Y', 23, 52, 1.4, 1.4]],
+      mark: [['e', 'Y', 32, 49, 2.2, 2.2]],
+      bond: [['e', 'Y', 18, 41, 2.2, 2.2]] },
+    nature: { head: [['p', 'X', [[26, 9], [20, 0], [30, 5]]], ['p', 'X', [[36, 7], [42, 0], [40, 10]]]],
+      torso: [['l', 'X', 27, 42, 37, 30, 1.8], ['e', 'Y', 35, 33, 2.4, 1.8]],
+      nearArm: [['p', 'X', [[42, 25], [36, 17], [46, 21]]]],
+      cloak: [['l', 'X', 22, 30, 14, 57, 1.8], ['e', 'Y', 18, 42, 2.4, 1.8]],
+      mark: [['e', 'X', 32, 49, 2.6, 3.4]],
+      bond: [['e', 'X', 18, 41, 3, 2]] },
+    sea: { head: [['p', 'X', [[22, 12], [13, 8], [18, 18]]], ['p', 'X', [[42, 12], [51, 8], [46, 18]]]],
+      torso: [['l', 'X', 25, 35, 30, 32, 1.8], ['l', 'X', 32, 36, 37, 33, 1.8], ['l', 'Y', 25, 40, 39, 40, 1.2]],
+      nearArm: [['p', 'X', [[42, 25], [52, 17], [50, 28]]]],
+      cloak: [['l', 'X', 14, 54, 20, 50, 1.8], ['l', 'X', 18, 58, 25, 54, 1.8]],
+      mark: [['l', 'X', 29, 49, 32, 46, 1.6], ['l', 'X', 32, 51, 35, 48, 1.6]],
+      bond: [['l', 'X', 15, 42, 18, 39, 1.6], ['l', 'X', 18, 44, 21, 41, 1.6]] },
+  };
+  /* Set motif: pieces of one series share a small accent pattern (diamond / stripes / chevron /
+   * dots, chosen by the set name hash) so a matched set reads as one design. */
+  function setMotifShapes(part, setSeed) {
+    if (!setSeed) return [];
+    const kind = armorHash('set:' + setSeed) % 4;
+    const spots = { head: [32, 12], torso: [32, 43], nearArm: [52, 37], farArm: [16, 38], nearLeg: [41, 58], farLeg: [24, 58], boots: [32, 60], cloak: [18, 56], mark: [32, 52], bond: [18, 45], coatTails: [32, 60] };
+    const s = spots[part.id];
+    if (!s) return [];
+    const [x, y] = s;
+    if (kind === 0) return [['p', 'X', [[x, y - 2], [x + 2, y], [x, y + 2], [x - 2, y]]]];
+    if (kind === 1) return [['l', 'X', x - 3, y - 1, x + 3, y - 1, 1.2], ['l', 'X', x - 3, y + 1, x + 3, y + 1, 1.2]];
+    if (kind === 2) return [['p', 'X', [[x - 3, y - 2], [x, y + 1], [x + 3, y - 2], [x + 3, y], [x, y + 3], [x - 3, y]]]];
+    return [['e', 'X', x - 3, y, 1.2, 1.2], ['e', 'Y', x, y, 1.4, 1.4], ['e', 'X', x + 3, y, 1.2, 1.2]];
+  }
+  function partDecorShapes(part, look) {
+    if (!look || look.seed == null || look.seed === '') return [];
+    const variants = PART_DECOR[part.id];
+    if (!variants) return [];
+    const idx = armorHash(look.seed + ':' + part.slot) % variants.length;
+    const shapes = [...variants[idx]];
+    // exotics layer a second variant for a bigger, more distinctive silhouette
+    if (look.exotic) shapes.push(...variants[(idx + 2) % variants.length]);
+    const theme = look.theme || themeFromName(look.seed);
+    if (theme && THEME_DECOR[theme] && THEME_DECOR[theme][part.id]) shapes.push(...THEME_DECOR[theme][part.id]);
+    shapes.push(...setMotifShapes(part, look.setSeed));
+    if (look.exotic && PART_EXOTIC[part.id]) shapes.push(...PART_EXOTIC[part.id]);
+    return shapes;
+  }
   /* One part, shaded with its own outline. slotPal: { head: {W:..}, arms: {...}, ... } re-skins a slot
-   * (future armor-set looks) without touching the others. */
-  function shadePart(key, id, elementColor, slotPal) {
+   * without touching the others. slotLook (see above) adds the piece's shape variant. */
+  function shadePart(key, id, elementColor, slotPal, slotLook) {
     const part = GUARDIANS[key].parts.find(p => p.id === id);
-    return shadeLit(64, 64, part.shapes, guardianMats(key, elementColor, slotPal && slotPal[part.slot]));
+    const shapes = [...part.shapes, ...partDecorShapes(part, slotLook && slotLook[part.slot])];
+    return shadeLit(64, 64, shapes, guardianMats(key, elementColor, slotPal && slotPal[part.slot]));
   }
   // Whole guardian at rest: parts overlaid back to front
-  function composeGuardian(key, elementColor, slotPal) {
+  function composeGuardian(key, elementColor, slotPal, slotLook) {
     let out = null;
     for (const part of GUARDIANS[key].parts) {
-      const img = shadePart(key, part.id, elementColor, slotPal);
+      const img = shadePart(key, part.id, elementColor, slotPal, slotLook);
       if (!out) out = { w: img.w, h: img.h, data: new Uint8ClampedArray(img.data.length) };
       for (let i = 0; i < img.data.length; i += 4) if (img.data[i + 3]) out.data.set(img.data.subarray(i, i + 4), i);
     }
@@ -643,7 +904,7 @@
     return out;
   }
 
-  const api = { ramp, shadeHex, hexToHsl, hslToHex, shadeRows, rasterize, shadeLit, GUARDIANS, CLASS_KEYS, ARMOR_PART_SLOTS, guardianRows, guardianMats, shadePart, composeGuardian, ENEMY_SHAPES, enemyRows, MOTIONS, motionPose, OUTLINE };
+  const api = { ramp, shadeHex, hexToHsl, hslToHex, shadeRows, rasterize, shadeLit, GUARDIANS, CLASS_KEYS, ARMOR_PART_SLOTS, guardianRows, guardianMats, shadePart, composeGuardian, armorHash, PART_DECOR, themeFromName, ENEMY_SHAPES, enemyRows, MOTIONS, motionPose, OUTLINE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.PixelArt = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

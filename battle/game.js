@@ -386,12 +386,47 @@
     }
   }
   const outfitUrls = oi => Object.fromEntries(ARMOR_SLOTS.map(sl => [sl, oi.pieces[sl]?.i ? img(oi.pieces[sl].i) : null]));
-  // Guardian sprite in the outfit's colors (async: the colors come from the API armor icons)
-  async function outfitSprite(o, element) {
-    const oi = outfitInfo(o);
+  /* ---- per-piece look (appearance only) ----
+   * The character is drawn from a slot → armor piece map: by default the equipped outfit's pieces,
+   * with per-slot overrides in S.look[cls][slot] = item hash, chosen in the look customizer.
+   * Each piece contributes its icon color (slotPal) and a shape variant seeded by its name
+   * (slotLook, see pixelart.js), so mixing pieces mixes silhouettes. Stats / set effects still
+   * come from the outfit alone; old saves simply have no S.look and look exactly as before
+   * (plus the new per-piece shapes). */
+  // seed = piece name (shape variant + theme motif from its keywords);
+  // setSeed = series name (shared accent pattern across the set's pieces)
+  const lookFromPieces = pieces => Object.fromEntries(ARMOR_SLOTS
+    .filter(sl => pieces[sl])
+    .map(sl => [sl, {
+      seed: pieces[sl].n || pieces[sl].h,
+      exotic: pieces[sl].tt === 6,
+      setSeed: pieces[sl].set ? (Data.sets[pieces[sl].set]?.n || pieces[sl].set) : null,
+    }]));
+  const urlsFromPieces = pieces => Object.fromEntries(ARMOR_SLOTS.map(sl => [sl, pieces[sl]?.i ? img(pieces[sl].i) : null]));
+  function lookOverride(cls, slot) {
+    const d = Data.byHash.get(S.look?.[cls]?.[slot]);
+    return d && d.it === 2 && SLOT_OF_BUCKET[d.bk] === slot && (d.cl === cls || d.cl === 3) ? d : null;
+  }
+  const hasLookOverride = cls => ARMOR_SLOTS.some(sl => lookOverride(cls, sl));
+  // The pieces the character is actually drawn with for this class
+  function lookPieces(cls) {
+    const o = equippedOutfit(cls);
+    const pieces = { ...(o ? outfitInfo(o).pieces : {}) };
+    for (const sl of ARMOR_SLOTS) { const d = lookOverride(cls, sl); if (d) pieces[sl] = d; }
+    return pieces;
+  }
+  async function piecesSprite(cls, pieces, element) {
     let pal = {};
-    try { pal = await Sprites.guardianSlotPal(o.cl, outfitUrls(oi)); } catch { }
-    return Sprites.guardianSprite(o.cl, element, pal);
+    try { pal = await Sprites.guardianSlotPal(cls, urlsFromPieces(pieces)); } catch { }
+    return Sprites.guardianSprite(cls, element, pal, lookFromPieces(pieces));
+  }
+  // Guardian sprite in the outfit's colors + per-piece shapes (async: colors come from API icons)
+  async function outfitSprite(o, element) {
+    return piecesSprite(o.cl, outfitInfo(o).pieces, element);
+  }
+  // Equipped character sprite, honoring per-slot look overrides
+  async function lookSprite(cls, element) {
+    return piecesSprite(cls, lookPieces(cls), element);
   }
 
   /* ===================== player build ===================== */
@@ -748,7 +783,7 @@
     body.appendChild(btns);
     body.appendChild(el(`<div class="jabil">${['sup', 'cls', 'mel', 'gre'].map(k => { const p = Data.plugs.get(view[k]); const kind = ABIL_KINDS.find(x => x.k === k); return p ? `<span><img src="${img(p.i)}" alt="">${kind.n}<b>${esc(p.n)}</b></span>` : ''; }).join('')}</div>`));
     const hero = el(`<div class="mh-stage"></div>`);
-    hero.appendChild(outfitHero(equippedOutfit(view.cl), view.cl, e));
+    hero.appendChild(lookHero(view.cl, e));
     body.appendChild(hero);
   }
   function abilityRow(job, k) {
@@ -873,7 +908,7 @@
         <dt>クリティカル</dt><dd class="n">${Math.round(p.crit * 100)}%</dd>
         <dt>アーマー</dt><dd class="n sm">${Object.keys(STAT).map(k => `${STAT_LABEL[k]}${stats[k]}`).join(' ')}</dd>
       </dl></div>`);
-    stage.appendChild(outfitHero(outfit, cls, e));
+    stage.appendChild(lookHero(cls, e));
     body.appendChild(stage);
     const imp = el(`<div class="mh-row"><button type="button" class="mbtn blue">D2 の装備を取り込む</button><a href="../" class="muted" style="font-size:12px">ARMORY でログイン →</a></div>`);
     imp.querySelector('button').onclick = async ev => {
@@ -903,6 +938,12 @@
   function outfitHero(o, cls, element) {
     const c = bigSprite(cls, element);
     if (o) outfitSprite(o, element).then(sp => { const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.imageSmoothingEnabled = false; g.drawImage(sp, 0, 0, c.width, c.height); });
+    return c;
+  }
+  // Equipped hero sprite with per-slot look overrides applied
+  function lookHero(cls, element) {
+    const c = bigSprite(cls, element);
+    lookSprite(cls, element).then(sp => { const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.imageSmoothingEnabled = false; g.drawImage(sp, 0, 0, c.width, c.height); });
     return c;
   }
   function openOutfitPicker(cls) {
@@ -946,6 +987,58 @@
       m.querySelector('.eq')?.addEventListener('click', () => { m.remove(); onEquip(list[i]); });
     };
     draw();
+    document.body.appendChild(m);
+  }
+  /* Look customizer: pick any armor piece per slot for appearance only (S.look[cls][slot] = hash).
+   * The full manifest pool for the class is available — this is the "mix every piece freely" goal;
+   * stats and set effects keep coming from the equipped outfit. */
+  function openLookCustomizer(cls, element) {
+    const m = el(`<div class="modal mob-modal"><div class="panel"></div></div>`);
+    const panel = m.firstElementChild;
+    const draw = () => {
+      const pieces = lookPieces(cls);
+      panel.innerHTML = `
+        <div class="row"><b>見た目カスタマイズ (${CLASS_NAME[cls]})</b><span class="grow"></span><button type="button" class="mbtn x">BACK</button></div>
+        <div class="muted" style="font-size:12px;margin:4px 0">部位ごとに好きな防具の見た目を選べます。ステータスとシリーズ効果は衣装のままです。</div>
+        <div class="look-prev" style="display:flex;justify-content:center"></div>
+        <div>${ARMOR_SLOTS.map(sl => { const d = pieces[sl], ov = lookOverride(cls, sl); return `
+          <button type="button" class="G-row ${d?.tt === 6 ? 'tier5' : 'tier4'}" data-look="${sl}" style="width:100%;margin-top:6px">
+            <span class="G-ic">${d ? `<img src="${img(d.i)}" alt="">` : '+'}</span>
+            <div><small>${SLOT_NAME[sl]}${ov ? ' · カスタム' : ' · 衣装'}</small><b>${d ? esc(d.n) : 'なし'}</b><em>${d?.tt === 6 ? 'エキゾチック' : ''}</em></div>
+          </button>`; }).join('')}</div>
+        <div class="row" style="margin-top:10px"><button type="button" class="mbtn red rst">全て衣装に戻す</button></div>`;
+      panel.querySelector('.look-prev').appendChild(lookHero(cls, element || 'light'));
+      panel.querySelector('.x').onclick = () => { m.remove(); renderHub('gear'); };
+      panel.querySelector('.rst').onclick = () => { if (S.look) delete S.look[cls]; save(); draw(); };
+      $$('[data-look]', panel).forEach(b => b.onclick = () => openLookPicker(cls, b.dataset.look, draw));
+    };
+    draw();
+    document.body.appendChild(m);
+  }
+  function openLookPicker(cls, slot, onDone) {
+    const pool = (Data.pool[slot] || []).filter(d => d.it === 2 && (d.cl === cls || d.cl === 3))
+      .sort((a, b) => (b.tt - a.tt) || a.n.localeCompare(b.n, 'ja'));
+    const cur = lookPieces(cls)[slot];
+    const m = el(`<div class="modal mob-modal"><div class="panel">
+      <div class="row"><b>${SLOT_NAME[slot]}の見た目</b><span class="muted" style="font-size:12px">${pool.length}件</span><span class="grow"></span><button type="button" class="mbtn x">BACK</button></div>
+      <input type="search" class="look-q" placeholder="名前で検索" style="width:100%;margin:8px 0;padding:8px">
+      <div class="picker2"></div>
+      <div class="row" style="margin-top:10px"><button type="button" class="mbtn red un">衣装の部位に戻す</button></div></div></div>`);
+    const grid = m.querySelector('.picker2');
+    const render = q => {
+      const list = pool.filter(d => !q || d.n.includes(q)).slice(0, 150);
+      grid.innerHTML = list.map(d => itemCard(d, null, { attrs: `data-h="${d.h}" title="${esc(d.n)}"`, cls: d === cur ? 'sel' : '', label: d.n })).join('')
+        || '<div class="muted">見つかりません</div>';
+      $$('[data-h]', grid).forEach(c => c.onclick = () => {
+        S.look ||= {}; S.look[cls] ||= {};
+        S.look[cls][slot] = +c.dataset.h;
+        save(); m.remove(); onDone();
+      });
+    };
+    render('');
+    m.querySelector('.look-q').oninput = ev => render(ev.target.value.trim());
+    m.querySelector('.x').onclick = () => m.remove();
+    m.querySelector('.un').onclick = () => { if (S.look?.[cls]) delete S.look[cls][slot]; save(); m.remove(); onDone(); };
     document.body.appendChild(m);
   }
   function openGhostPicker() {
@@ -1205,16 +1298,16 @@
   // The equipped outfit's character, filled into a container (outfit art if registered, else the colored sprite)
   function heroInto(box, cls, element) {
     const o = equippedOutfit(cls);
-    const art = o ? outfitInfo(o).art : null;
+    const art = o && !hasLookOverride(cls) ? outfitInfo(o).art : null;
     if (art?.preview) box.innerHTML = `<img class="H-heroimg" src="${art.preview}" alt="">`;
-    else box.appendChild(outfitHero(o, cls, element));
+    else box.appendChild(lookHero(cls, element));
   }
 
   // TOP: the fixed title art + the outfit's TOP pose (foot up on the rock), looped like idle
   const TOP_BG = 'art/ui/top_bg.webp';
   function heroTopInto(box, cls, element) {
     const o = equippedOutfit(cls);
-    const art = o ? outfitInfo(o).art : null;
+    const art = o && !hasLookOverride(cls) ? outfitInfo(o).art : null;
     if (!art?.top) return heroInto(box, cls, element);
     box.innerHTML = `<img class="H-heroimg" src="${art.top[0]}" alt="">`;
     const im = box.firstChild, seq = [0, 1, 2, 1];
@@ -1345,7 +1438,7 @@
           <button type="button" class="H-btn sp">スキルパネル</button><button type="button" class="H-btn info">詳細</button></div>
       </aside>`;
     paintJobCanvases(body);
-    $('.J-art', body).appendChild(outfitHero(equippedOutfit(view.cl), view.cl, e));
+    $('.J-art', body).appendChild(lookHero(view.cl, e));
     $$('.J-card', body).forEach(c => c.onclick = () => { viewJobId = c.dataset.job; renderHub('jobs'); });
     $('.use', body)?.addEventListener('click', () => { S.activeJob = view.id; save(); renderHub('jobs'); });
     $('.sp', body).onclick = () => openSkillPanel(view);
@@ -1379,7 +1472,7 @@
         <div class="G-dpow">◆ ${power.toLocaleString()} <small>衣装 ★${oi.stars}${outfit.lb ? ` +${outfit.lb}` : ''}</small></div>
         ${gearSel.fx ? `<div class="G-perk"><b>${gearSel.tt === 6 ? 'エキゾチック' : '説明'}</b><p>${esc(gearSel.fx)}</p></div>` : ''}
         ${oi.effect ? `<div class="G-perk"><b>シリーズ「${esc(oi.set.n)}」</b><p>${esc(oi.effect.n)}(常に発動)</p></div>` : ''}
-        <div class="G-dbtn"><button type="button" class="H-btn chg">衣装を変更</button><button type="button" class="H-btn det">詳細</button></div>` : '<button type="button" class="H-btn chg">衣装を装備</button>'}</aside>
+        <div class="G-dbtn"><button type="button" class="H-btn chg">衣装を変更</button><button type="button" class="H-btn det">詳細</button><button type="button" class="H-btn look">見た目カスタマイズ</button></div>` : '<button type="button" class="H-btn chg">衣装を装備</button>'}</aside>
       <section class="H-panel G-stats">${st.map(k => `<div class="J-st"><span>${STAT_LABEL[k]}</span><i><em style="width:${Math.min(100, p.stats[k] / 60 * 100)}%"></em></i><b>${p.stats[k]}</b></div>`).join('')}
         <div class="G-pow"><small>POWER</small><b>◆ ${power.toLocaleString()}</b></div></section>`;
     heroInto($('.G-char', body), cls, e);
@@ -1387,6 +1480,7 @@
     $$('[data-piece]', body).forEach(b => b.onclick = () => { gearSel = Data.byHash.get(+b.dataset.piece); renderHub('gear'); });
     $('.chg', body).onclick = () => openOutfitPicker(cls);
     $('.det', body)?.addEventListener('click', () => openOutfitDetail([outfit], 0, null));
+    $('.look', body)?.addEventListener('click', () => openLookCustomizer(cls, e));
   }
 
   /* ----- SUMMON ----- */
@@ -1564,15 +1658,17 @@
     try { B.bg = act ? await Sprites.pixelatedBackground(img(act.img), 320, 180) : Sprites.gridBackground(320, 180); }
     catch { B.bg = Sprites.gridBackground(320, 180); }
     const vis = p.element === 'prism' ? 'prism' : p.element;
-    // armor look per slot from the equipped armor's API icons (head / arms / chest / legs / class item)
-    try { B.slotPal = p.oi ? await Sprites.guardianSlotPal(p.cls, outfitUrls(p.oi)) : {}; }
+    // armor look per slot: icon colors + per-piece shape variants, honoring look overrides
+    const lookPcs = lookPieces(p.cls);
+    B.slotLook = lookFromPieces(lookPcs);
+    try { B.slotPal = await Sprites.guardianSlotPal(p.cls, urlsFromPieces(lookPcs)); }
     catch { B.slotPal = {}; }
     // Super pose pattern + Light weapon / energy prop (drawn by the game in the super's element color)
     B.superPose = Content.superPose(p.abil.sup?.n);
     // One-piece outfit art (pose images) when the outfit has it; otherwise the part rig in the outfit's colors
     // 3 frames per pose (idle loops; actions play through once), all cropped with the same box (meta.json)
     B.poseArt = null;
-    if (p.oi?.art) {
+    if (p.oi?.art && !hasLookOverride(p.cls)) {
       try {
         const art = p.oi.art;
         const meta = await fetch(art.meta).then(r => (r.ok ? r.json() : null)).catch(() => null);
@@ -1591,7 +1687,7 @@
         }
       } catch { B.poseArt = null; }
     }
-    B.guardian = Sprites.guardianRig(p.cls, vis, B.slotPal); // part-based rig (animated)
+    B.guardian = Sprites.guardianRig(p.cls, vis, B.slotPal, B.slotLook); // part-based rig (animated)
     const gc = p.ghost ? await Sprites.iconColor(img(p.ghost.i)) : null;
     B.ghostSprite = Sprites.ghostSprite(vis, gc ? { A: gc, a: Sprites.shade(gc, -50) } : null);
     B.weapons = {};
@@ -2626,7 +2722,7 @@
           g.imageSmoothingEnabled = true; g.drawImage(im, cx + 48 - M.cx * sc, -26 - (M.footY - M.figH) * sc, M.w * sc, M.h * sc);
           g.restore();
         } else {
-          const fs = Sprites.guardianSprite(p.cls, p.element === 'prism' ? 'prism' : p.element, B.slotPal);
+          const fs = Sprites.guardianSprite(p.cls, p.element === 'prism' ? 'prism' : p.element, B.slotPal, B.slotLook);
           g.imageSmoothingEnabled = false;
           g.drawImage(fs, cx, -48, 96, 96);
         }
