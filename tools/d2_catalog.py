@@ -222,6 +222,133 @@ def name_bones(pos, kids, root):
     return names
 
 
+JA = {'root': 'ルート', 'pelvis': '腰', 'chest': '胸', 'neck': '首', 'head': '頭', 'head_end': '頭の先', 'spine': '背骨',
+      'clavicle': '鎖骨', 'upperarm': '上腕', 'forearm': '前腕', 'hand': '手', 'finger': '指', 'thigh': '太もも',
+      'knee': 'すね', 'ankle': '足首', 'toe': 'つま先'}
+
+
+def _base(n):
+    b = n.split('_')[0] if n else ''
+    return 'spine' if b == 'spine' else b
+
+
+def refine(names, pos, kids, parent, joints, root):
+    """Second pass: neck status, auxiliary bones (named from parent + offset), non-humanoid limbs.
+    Returns names, info {idx: (kind, reason)}, summary dict."""
+    info = {i: ('main', '位置と親子関係から推定') for i in names}
+    P = np.array([pos[i] for i in joints]); H = (P[:, 2].max() - P[:, 2].min()) or 1
+    inv = {v: k for k, v in names.items() if v in ('chest', 'head', 'pelvis')}
+    humanoid = 'pelvis' in inv and any(n.startswith('thigh') for n in names.values()) and any(n.startswith('upperarm') for n in names.values())
+    summary = {'body_type': 'humanoid' if humanoid else 'non_humanoid'}
+    # ---- neck
+    if 'head' in inv and 'chest' in inv:
+        k = parent.get(inv['head']); between = []
+        while k is not None and k != inv['chest']: between.append(k); k = parent.get(k)
+        if k is None: summary['neck'] = {'bone': None, 'reason': 'head が chest の子孫ではない'}
+        elif between:
+            for b in between: names[b] = 'neck'; info[b] = ('main', 'chest と head の間の骨')
+            summary['neck'] = {'bone': [None] * 0 + [b for b in reversed(between)], 'reason': 'chest と head の間にある骨'}
+        else:
+            summary['neck'] = {'bone': None, 'reason': 'chest の直下が head（首の骨が無い骨格）。頭の向きは head で制御する'}
+    else:
+        summary['neck'] = {'bone': None, 'reason': '胸または頭が推定できない（人型でない体）'}
+    # ---- non-humanoid: drop the humanoid labels, describe as core + limbs (branches) by direction
+    if not humanoid:
+        first_core = inv.get('pelvis')
+        names = {i: v for i, v in names.items() if v == 'root'}
+        info = {i: info[i] for i in names}
+        summary['neck'] = {'bone': None, 'reason': '人型でない体（首・頭の区別なし）'}
+        sub = {}
+        def size(i):
+            if i not in sub: sub[i] = 1 + sum(size(c) for c in kids.get(i, []))
+            return sub[i]
+        size(root)
+        cen = P.mean(0)
+        cand = [i for i in joints if sub.get(i, 0) >= 0.5 * sub[root] and i != root]
+        core = first_core or (min(cand, key=lambda i: np.linalg.norm(pos[i] - cen)) if cand else root)
+        names[core] = 'core'; info[core] = ('main', '人型でない体: 枝が集まる中心の骨＝中心核（浮遊体の本体など）')
+        k = parent.get(core)
+        while k is not None and k != root:
+            names[k] = 'core_base'; info[k] = ('main', 'ルートと中心核の間の骨'); k = parent.get(k)
+        JD = {'front': '前', 'back': '後ろ', 'left': '左', 'right': '右', 'up': '上', 'down': '下'}
+        def dirname(v):
+            ax = int(np.argmax(np.abs(v))); sgn = v[ax] >= 0
+            return [('front', 'back'), ('left', 'right'), ('up', 'down')][ax][0 if sgn else 1]
+        def label(i, lid, seg, start):
+            # i continues limb lid; the largest child continues, others start sub-branches lid.N
+            far = i
+            stack = [i]
+            while stack:
+                x = stack.pop(); far = x if np.linalg.norm(pos[x] - pos[start]) > np.linalg.norm(pos[far] - pos[start]) else far
+                stack += kids.get(x, [])
+            dn = dirname(pos[far] - pos[core])
+            names[i] = f'limb{lid}_{dn}_{seg}'
+            info[i] = ('limb', f'人型でない体: 中心核から{JD[dn]}へ伸びる枝 {lid} の {seg} 節目（翼・触手・脚・装甲板など）')
+            ch = sorted(kids.get(i, []), key=lambda c: -sub.get(c, 1))
+            if ch:
+                label(ch[0], lid, seg + 1, start)
+                for n_, c in enumerate(ch[1:], 1): label(c, f'{lid}.{n_}', 1, c)
+        n_limb = 0
+        for c in sorted(kids.get(core, []), key=lambda c: -sub.get(c, 1)):
+            n_limb += 1; label(c, n_limb, 1, c)
+        summary['limbs'] = n_limb
+        summary['note'] = (f'人型でない体。腰・腕・脚の名前は付けず、中心核（core）と、そこから伸びる枝 {n_limb} 本（limb番号_方向_節。枝分かれは 1.2 のように表す）で表す'
+                           if n_limb else '人型でない体のため推定不可（中心核から枝が見つからない）')
+    # ---- auxiliary bones: walk the tree, unnamed child of a named bone gets <parent part>_aux
+    def side(i):
+        y = pos[i][1]
+        return '' if abs(y) < 0.02 * H else ('_L' if y > 0 else '_R')
+    depth_of = {}
+    changed = True
+    while changed:
+        changed = False
+        for i in joints:
+            if names.get(i) or (i in info and info[i][0] is None) or parent.get(i) is None or not names.get(parent[i]): continue
+            pn = names[parent[i]]; b = _base(pn); off = pos[i] - pos[parent[i]]
+            if pn == 'root':
+                if np.linalg.norm(pos[i][:2]) < 0.05 * H and pos[i][2] < 0.05 * H:
+                    nm, why = 'root_helper', 'ルート直下・原点付近の補助骨（移動量・IK・向きの基準など）'
+                else:
+                    nm, why = 'root_helper_free', 'ルート直下の補助骨（武器・エフェクト・カメラなどの取り付け位置の可能性）'
+            elif b in ('ankle', 'toe'):
+                nm, why = 'foot_sub' + side(i), '足首・つま先の下の小骨（足指・爪・かかと）'
+            elif b in ('thigh', 'knee'):
+                nm, why = 'leg_aux' + side(i), '太もも・すねの下の補助骨（ねじれ補正・装甲・装飾）'
+            elif b in ('clavicle', 'upperarm', 'forearm'):
+                nm, why = 'arm_aux' + side(i), '腕の下の補助骨（ねじれ補正・肩当て・装甲）'
+            elif b in ('hand', 'finger'):
+                nm, why = 'finger' + side(i), '手の下の骨'
+            elif b in ('head', 'head_end', 'neck'):
+                if off[2] > 0.03 * H: nm, why = 'head_top', '頭の上の骨（角・アンテナ・髪・冠）'
+                elif off[0] > 0.02 * H: nm, why = 'face', '頭の前の骨（顎・口・目）'
+                else: nm, why = 'head_sub', '頭の下の補助骨'
+            elif b in ('chest', 'spine', 'pelvis'):
+                if off[0] < -0.04 * H: nm, why = 'back_part' + side(i), '胴の後ろの骨（背中の部品・マント・背負い物）'
+                elif off[0] > 0.04 * H: nm, why = 'front_part' + side(i), '胴の前の骨（胸の装甲・コア）'
+                elif b == 'pelvis' and off[2] < 0: nm, why = 'hip_part' + side(i), '腰の下の骨（腰布・スカート・尾）'
+                else: nm, why = 'torso_aux' + side(i), '胴の補助骨'
+            elif b in ('core', 'limb1', 'limb2', 'limb3', 'limb4', 'limb5', 'limb6', 'limb7', 'limb8') or b.startswith('limb'):
+                nm, why = pn.rsplit('_', 1)[0] + '_branch' if b.startswith('limb') else 'core_part', '枝の途中から分かれた骨' if b.startswith('limb') else '中心核の近くの骨'
+            elif pn.endswith(('_aux', '_aux_L', '_aux_R')) or '_sub' in pn or '_part' in pn or pn in ('head_top', 'face') or 'helper' in pn or 'branch' in pn:
+                depth = depth_of.get(parent[i], 0) + 1
+                if depth > 3:
+                    info[i] = (None, f'{pn} の先が4段以上続く（触手・布・髪・鎖などの可能性。部位は特定できない）'); continue
+                depth_of[i] = depth
+                nm, why = pn, f'{pn} の先の骨（同じ部品の続き、{depth}段目）'
+            else:
+                continue
+            names[i] = nm; info[i] = ('aux', why); changed = True
+    for i in joints:
+        if not names.get(i) and not (i in info and info[i][0] is None and info[i][1]):
+            if parent.get(i) is None: info[i] = (None, 'ほかの骨とつながっていない（別の骨格の骨）')
+            else:
+                a = parent[i]
+                while a in parent and not names.get(a) and not (a in info and info[a][1]): a = parent[a]
+                why = info.get(a, (None, ''))[1] if not names.get(a) else ''
+                info[i] = (None, f'上の骨と同じく推定できない（{why}）' if why else '親の骨も推定できていない（どの部位の下か分からない）')
+    return names, info, summary
+
+
 parent = {}
 
 
@@ -242,11 +369,15 @@ def skeleton(d, j):
         pos[i] = np.array([g[0], -g[2], g[1]])        # glTF (y up) -> Destiny / Blender (z up, +y left)
     root = max(roots, key=lambda r: len([k for k in joints if _anc(k, r)]))
     names = name_bones(pos, kids, root)
+    names, info, summary = refine(names, pos, kids, parent, joints, root)
+    nm = lambda i: j['nodes'][i]['name']
+    if summary.get('neck', {}).get('bone'): summary['neck']['bone'] = [nm(b) for b in summary['neck']['bone']]
     bones = []
     for i in joints:
-        bones.append({'name': j['nodes'][i]['name'], 'parent': j['nodes'][parent[i]]['name'] if i in parent else None,
-                      'pos_m': [round(float(x), 4) for x in pos[i]], 'guess': names.get(i)})
-    return bones, pos, parent, names, joints
+        k, why = info.get(i, (None, ''))
+        bones.append({'name': nm(i), 'parent': nm(parent[i]) if i in parent else None,
+                      'pos_m': [round(float(x), 4) for x in pos[i]], 'guess': names.get(i), 'kind': k, 'reason': why})
+    return bones, pos, parent, names, joints, summary
 
 
 def _anc(k, r):
@@ -256,7 +387,8 @@ def _anc(k, r):
     return k == r
 
 
-def draw_bones(p, pos, parent, names, joints, title):
+def draw_bones(p, pos, parent, names, joints, title, kinds=None, j=None):
+    kind = lambda i: (kinds or {}).get(j['nodes'][i]['name']) if j else ('main' if names.get(i) else None)
     W, Hh = 900, 620
     im = Image.new('RGB', (W, Hh), (24, 26, 32)); dr = ImageDraw.Draw(im)
     P = np.array([pos[i] for i in joints])
@@ -271,14 +403,14 @@ def draw_bones(p, pos, parent, names, joints, title):
         dr.text((ox + 10, 8), label, fill=(200, 200, 200))
         for i in joints:
             if i in parent:
-                col = (120, 200, 255) if names.get(i) else (90, 90, 100)
+                col = {'main': (120, 200, 255), 'limb': (120, 230, 170), 'aux': (190, 150, 255)}.get(kind(i), (90, 90, 100))
                 dr.line([tp(pos[parent[i]]), tp(pos[i])], fill=col, width=2)
         for i in joints:
             x, y = tp(pos[i]); n = names.get(i)
-            dr.ellipse([x - 2, y - 2, x + 2, y + 2], fill=(255, 210, 90) if n else (110, 110, 120))
-            if n and not n.startswith('finger') and ox == 0:
+            dr.ellipse([x - 2, y - 2, x + 2, y + 2], fill={'main': (255, 210, 90), 'limb': (150, 255, 190), 'aux': (200, 170, 255)}.get(kind(i), (110, 110, 120)))
+            if n and kind(i) in ('main', 'limb') and not n.startswith('finger') and ox == 0:
                 dr.text((x + 4, y - 6), n, fill=(255, 230, 160))
-    dr.text((10, Hh - 18), title, fill=(160, 160, 160))
+    dr.text((10, Hh - 18), title + '   blue = main  /  green = limb (non-humanoid)  /  purple = auxiliary  /  grey = unknown', fill=(160, 160, 160))
     im.save(p)
 
 
@@ -291,12 +423,15 @@ def process(d):
         if cf.endswith('_info.cfg'):
             cfg = json.load(open(os.path.join(fb, cf), encoding='utf-8'))
             for part in (cfg.get('Parts') or {}).values(): part_mat.update(part.get('PartMaterials') or {})
-    ti = textures_index(d, part_mat)
-    json.dump(ti, open(os.path.join(d, 'textures_index.json'), 'w', encoding='utf-8'), indent=1, ensure_ascii=False)
-    fx = {mh for mh, e in ti.items() if e['fx']}
-    res = {'materials': len(ti), 'fx_materials': len(fx)}
+    res = {}
+    if not BONES_ONLY:
+        ti = textures_index(d, part_mat)
+        json.dump(ti, open(os.path.join(d, 'textures_index.json'), 'w', encoding='utf-8'), indent=1, ensure_ascii=False)
+        fx = {mh for mh, e in ti.items() if e['fx']}
+        res = {'materials': len(ti), 'fx_materials': len(fx)}
     if os.path.exists(gp):
         j, rest = read_glb(gp)
+    if os.path.exists(gp) and not BONES_ONLY:
         nfx = nmat = 0
         for nd in j['nodes']:
             if 'mesh' not in nd: continue
@@ -308,17 +443,87 @@ def process(d):
             m = j['meshes'][nd['mesh']]; m.setdefault('extras', {})['d2_fx'] = ex['d2_fx']
         write_glb(gp, j, rest)
         res.update(fx_nodes=nfx, tagged_nodes=nmat)
+    if os.path.exists(gp):
         sk = skeleton(d, j)
         if sk:
-            bones, pos, par, names, joints = sk
-            json.dump({'note': 'pos_m = rest position in metres, +x forward, +y the model\'s left, +z up. guess = estimated body part (bone names are hashes in the game data)',
-                       'bones': bones}, open(os.path.join(d, 'bones.json'), 'w', encoding='utf-8'), indent=1)
-            draw_bones(os.path.join(d, 'bones.png'), pos, par, names, joints, os.path.basename(d.rstrip('/\\')))
+            bones, pos, par, names, joints, summ = sk
+            json.dump({'note': 'pos_m = 立ち姿の位置（m、+x 正面・+y がその体の左・+z 上）。guess = 推定した部位名（ゲームデータの骨名はハッシュのみ）。'
+                               'kind: main = 主要な骨 / aux = 補助骨（親の部位と位置から推定）/ limb = 人型でない体の枝 / null = 推定できない（reason に理由）',
+                       'rules': 'v3', **summ, 'named': sum(1 for b in bones if b['guess']), 'total': len(bones), 'bones': bones}, open(os.path.join(d, 'bones.json'), 'w', encoding='utf-8'), indent=1, ensure_ascii=False)
+            draw_bones(os.path.join(d, 'bones.png'), pos, par, names, joints, os.path.basename(d.rstrip('/\\')), {j['nodes'][i]['name']: b['kind'] for i, b in zip(joints, bones)}, j)
             res.update(bones=len(bones), named=sum(1 for b in bones if b['guess']))
     return res
 
 
-if __name__ == '__main__':
-    for d in sys.argv[1:]:
+BONES_ONLY = '--bones-only' in sys.argv
+
+if __name__ == '__main__' and '--consensus' not in sys.argv:
+    for d in [a for a in sys.argv[1:] if not a.startswith('--')]:
         try: print(d, process(d))
         except Exception as e: print(d, 'FAILED', repr(e))
+
+
+def consensus(dirs, min_votes=5, share=0.8):
+    """Bone names are hashes of Bungie's bone names, so the same hash is the same bone in every rig.
+    Vote across all humanoid bones.json files and fix main-bone guesses that disagree with a clear majority
+    (e.g. a Vex 'head' that every other rig calls 'neck')."""
+    import collections
+    files = [os.path.join(d, 'bones.json') for d in dirs if os.path.exists(os.path.join(d, 'bones.json'))]
+    data = {f: json.load(open(f, encoding='utf-8')) for f in files}
+    votes = collections.defaultdict(collections.Counter)
+    for j in data.values():
+        if j['body_type'] != 'humanoid': continue
+        for b in j['bones']:
+            if b['kind'] == 'main': votes[b['name']][b['guess']] += 1
+    rule = {}
+    for h, c in votes.items():
+        g, n = c.most_common(1)[0]
+        if n >= min_votes and n / sum(c.values()) >= share: rule[h] = (g, n, sum(c.values()))
+    # numbered families: hashes that differ only in the first byte are the same name with another digit
+    # (A152A6A2 / A252A6A2 / A352A6A2 = spine 1..3, 0D4EBB10 / 0E4EBB10 = neck 1..2). So 0E4EBB10 is the
+    # second neck bone and 7E92D640 above it is the head in every rig, with or without the second neck bone.
+    rule['0D4EBB10'] = ('neck', 0, 0); rule['0E4EBB10'] = ('neck', 0, 0); rule['7E92D640'] = ('head', 0, 0)
+    report = {}
+    for f, j in data.items():
+        if j['body_type'] != 'humanoid': continue
+        by = {b['name']: b for b in j['bones']}
+        fixed = []
+        for b in j['bones']:
+            r = rule.get(b['name'])
+            if r and b['kind'] in ('main', 'aux') and b['guess'] != r[0]:
+                b['kind'] = 'main'
+                fixed.append((b['name'], b['guess'], r[0])); b['guess'] = r[0]
+                b['reason'] = (f'同じハッシュの骨を {r[2]} 体中 {r[1]} 体が {r[0]} と推定（ハッシュ＝元の骨名なので同じ骨）' if r[1] else
+                               '番号違いの同じ名前のハッシュ（0D4EBB10＝首1、0E4EBB10＝首2）から、首と頭の並びを確定')
+        gs = [b['guess'] for b in j['bones']]
+        if 'neck' in gs and 'head' not in gs:   # neck was the old head: its upper child becomes the head
+            nk = [b for b in j['bones'] if b['guess'] == 'neck'][-1]
+            ch = [b for b in j['bones'] if b['parent'] == nk['name']]
+            if ch:
+                hd = max(ch, key=lambda b: b['pos_m'][2]); old = hd['guess']; hd['guess'] = 'head'; hd['kind'] = 'main'
+                hd['reason'] = '首（多数決で確定）の上の骨'; fixed.append((hd['name'], old, 'head'))
+                for b in j['bones']:
+                    if b['parent'] == hd['name'] and b['guess'] in ('head_end', None, 'head_sub', 'head_top'):
+                        pass
+        necks = [b['name'] for b in j['bones'] if b['guess'] == 'neck']
+        j['neck'] = {'bone': necks, 'reason': 'chest と head の間の骨（多数決で確認）'} if necks else j['neck']
+        j['named'] = sum(1 for b in j['bones'] if b['guess'])
+        if fixed:
+            j['consensus_fixed'] = [{'bone': a, 'from': b_, 'to': c_} for a, b_, c_ in fixed]
+            json.dump(j, open(f, 'w', encoding='utf-8'), indent=1, ensure_ascii=False)
+            # redraw
+            idx = {b['name']: n for n, b in enumerate(j['bones'])}
+            pos = {n: np.array(b['pos_m']) for n, b in enumerate(j['bones'])}
+            par = {idx[b['name']]: idx[b['parent']] for b in j['bones'] if b['parent'] in idx}
+            names = {n: b['guess'] for n, b in enumerate(j['bones']) if b['guess']}
+            fake = {'nodes': [{'name': b['name']} for b in j['bones']]}
+            draw_bones(os.path.join(os.path.dirname(f), 'bones.png'), pos, par, names, list(range(len(j['bones']))),
+                       os.path.basename(os.path.dirname(f)), {b['name']: b['kind'] for b in j['bones']}, fake)
+            report[f] = fixed
+    return rule, report
+
+
+if __name__ == '__main__' and '--consensus' in sys.argv:
+    rule, report = consensus([a for a in sys.argv[1:] if not a.startswith('--')])
+    print('rules', len(rule))
+    for f, fx in report.items(): print(f, fx)
