@@ -457,7 +457,7 @@ def process(d):
 
 BONES_ONLY = '--bones-only' in sys.argv
 
-if __name__ == '__main__' and '--consensus' not in sys.argv:
+if __name__ == '__main__' and '--consensus' not in sys.argv and '--textures-v3' not in sys.argv:
     for d in [a for a in sys.argv[1:] if not a.startswith('--')]:
         try: print(d, process(d))
         except Exception as e: print(d, 'FAILED', repr(e))
@@ -527,3 +527,111 @@ if __name__ == '__main__' and '--consensus' in sys.argv:
     rule, report = consensus([a for a in sys.argv[1:] if not a.startswith('--')])
     print('rules', len(rule))
     for f, fx in report.items(): print(f, fx)
+
+
+# ---------------------------------------------------------------- texture roles v3 (confidence)
+def sample_channels(hlsl):
+    """texture slot -> set of channels read from its samples (t5.Sample(...).xyz -> {x,y,z})"""
+    out = {}
+    for m in re.finditer(r'\bt(\d+)\.(?:Sample\w*|Load|Gather\w*)\(', hlsl):
+        i, depth = m.end(), 1
+        while i < len(hlsl) and depth:
+            depth += {'(': 1, ')': -1}.get(hlsl[i], 0); i += 1
+        sw = re.match(r'\.([xyzw]+)', hlsl[i:])
+        out.setdefault(int(m.group(1)), set()).update(sw.group(1) if sw else 'xyzw')
+    return out
+
+
+def tex_stats_v3(p, baked=None):
+    im = Image.open(p).convert('RGBA'); im.thumbnail((128, 128))
+    a = np.asarray(im, np.float32) / 255; rgb = a[..., :3].reshape(-1, 3)
+    sat = float((rgb.max(1) - rgb.min(1)).mean())
+    sd = rgb.std(0)
+    if (sd > 0.01).sum() >= 2:
+        c = np.corrcoef(rgb[:, sd > 0.01].T); corr = float(c[np.triu_indices_from(c, 1)].mean())
+    else: corr = 1.0
+    st = {'saturation': round(sat, 3), 'channel_corr': round(corr, 3), 'channel_std': [round(float(x), 3) for x in sd]}
+    if baked and os.path.exists(baked):
+        b = Image.open(baked).convert('RGB').resize((64, 64)); t = Image.open(p).convert('RGB').resize((64, 64))
+        bl = np.asarray(b.convert('L'), np.float32).ravel(); tl = np.asarray(t.convert('L'), np.float32).ravel()
+        st['baked_luma_corr'] = round(float(np.corrcoef(bl, tl)[0, 1]), 3) if bl.std() > 1 and tl.std() > 1 else None
+        st['baked_mean_dist'] = round(float(np.abs(np.asarray(b, np.float32).reshape(-1, 3).mean(0) - np.asarray(t, np.float32).reshape(-1, 3).mean(0)).mean() / 255), 3)
+    return st
+
+
+def role_v3(t, use, chans, st, st2):
+    """-> (role, confidence, evidence list)"""
+    u = set(use or ()); ev = []
+    ch = ''.join(sorted(chans or ''))
+    if chans: ev.append(f'シェーダーが読むチャンネル: {ch}')
+    if u: ev.append('出力先: ' + '・'.join({'colour': '色(SV_TARGET0)', 'normal': '法線(SV_TARGET1)', 'surface': '質感(SV_TARGET2)'}[x] for x in sorted(u)))
+    srgb = t.get('Colorspace') == 'sRGB'
+    if st and st['normal_map_like']:
+        return 'normal', 'high', ev + ['画像が法線マップの特徴（平均 RG≈0.5、B が高い）']
+    if not u:
+        return 'not used by the pixel shader outputs', 'medium', ev + ['ピクセルシェーダの出力に届かない（頂点・エフェクト・別パス用の可能性）']
+    single = chans is not None and len(chans) == 1
+    gray = st2['saturation'] < 0.04 or st2['channel_corr'] > 0.98 and st2['saturation'] < 0.08
+    packed = st2['channel_corr'] < 0.5 and (np.array(st2['channel_std']) > 0.02).sum() >= 2
+    bc, bd = st2.get('baked_luma_corr'), st2.get('baked_mean_dist')
+    if gray: ev.append(f"ほぼ灰色（彩度 {st2['saturation']}）")
+    if packed: ev.append(f"RGB がばらばら（相関 {st2['channel_corr']}）＝別々のマスクを詰め込んだ画像")
+    if bc is not None: ev.append(f'焼き出した色との模様の相関 {bc}、平均色の差 {bd}')
+    if u == {'normal'} or (u <= {'normal', 'surface'} and 'normal' in u and not srgb and len(chans or 'xyzw') == 2):
+        conf = 'high' if chans and len(chans) == 2 else 'medium'
+        return 'normal / detail normal', conf, ev + (['2チャンネル（xy）だけ読む＝法線の典型'] if conf == 'high' else [])
+    if single:
+        return f'mask (single channel {ch})', 'high', ev + ['1チャンネルだけ読む＝マスク・数値データ（色としては使われない）']
+    if chans is not None and len(chans) == 2 and 'colour' not in u:
+        return f'mask pair ({ch})', 'medium', ev + ['2チャンネルだけ読む＝マスク2枚分']
+    if 'colour' in u:
+        if srgb and not gray and not packed:
+            if (bc is not None and bc > 0.5) or (bd is not None and bd < 0.15):
+                return 'albedo / colour', 'high', ev + ['色空間 sRGB・色付き・焼き出した色と一致']
+            return 'colour (detail / dye / overlay)', 'medium', ev + ['色付きだが焼き出した色とは一致しない（重ねる模様・染色用の可能性）']
+        if srgb and gray and bc is not None and bc > 0.5:
+            return 'albedo (grayscale; colour comes from shader dye)', 'high', ev + ['sRGB の灰色画像で、焼き出した色と模様が一致＝明暗の元絵。色はシェーダーの染色値で付く']
+        if chans is not None and len(chans) == 2:
+            return f'mask pair ({ch})', 'medium', ev + ['2チャンネルだけ読む＝マスク2枚分']
+        if srgb and gray:
+            return 'grayscale detail / colour mask', 'medium' if bc is not None else 'low', ev + ['sRGB だが灰色＝明暗の模様か、色を乗せる範囲のマスク' + ('' if bc is not None else '（焼き出した色が無く照合できない）')]
+        if packed or not srgb:
+            return 'mask / packed data (' + ', '.join(sorted(u)) + ')', 'medium' if packed or single else 'low', ev
+        return 'colour (unclear)', 'low', ev
+    if u == {'surface'}:
+        return 'surface (metal / smoothness / emission)', 'high' if (not srgb and (single or packed or gray)) else 'medium', ev
+    return 'mask / packed data (' + ', '.join(sorted(u)) + ')', 'low', ev
+
+
+def textures_v3(d):
+    p = os.path.join(d, 'textures_index.json')
+    ti = json.load(open(p, encoding='utf-8'))
+    hd = find(find(d, 'shaders') or d, 'HLSL') if find(d, 'shaders') else None
+    changed = 0
+    for mh, e in ti.items():
+        hp = os.path.join(hd, f"PS_{e['pixel_shader']}.hlsl") if hd else None
+        hl = open(hp, encoding='utf-8', errors='ignore').read() if hp and os.path.exists(hp) else ''
+        sc = sample_channels(hl)
+        baked = os.path.join(d, e['baked_colour']) if e.get('baked_colour') else None
+        for t in e['textures']:
+            prev = t.get('previous_role_guess', t['role_guess']) if t.get('rules') == 'v3' else t['role_guess']
+            fp = os.path.join(d, t['file']) if t.get('file') else None
+            if not fp or not os.path.exists(fp):
+                role, conf, ev = t['role_guess'], 'low', ['テクスチャ画像が無い']
+            else:
+                st2 = tex_stats_v3(fp, baked)
+                t['stats'].update(st2)
+                ch = sc.get(t['slot'])
+                t['sampled_channels'] = ''.join(sorted(ch)) if ch else None
+                role, conf, ev = role_v3({'Colorspace': t['colorspace']}, t['shader_output_use'], ch, t['stats'], st2)
+            t['role_guess'], t['confidence'], t['evidence'], t['rules'] = role, conf, ev, 'v3'
+            t.pop('previous_role_guess', None)
+            if role != prev: t['previous_role_guess'] = prev; changed += 1
+    json.dump(ti, open(p, 'w', encoding='utf-8'), indent=1, ensure_ascii=False)
+    return changed
+
+
+if __name__ == '__main__' and '--textures-v3' in sys.argv:
+    for d in [a for a in sys.argv[1:] if not a.startswith('--')]:
+        try: print(d, 'changed', textures_v3(d))
+        except Exception as ex: print(d, 'FAILED', repr(ex))
