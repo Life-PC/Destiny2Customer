@@ -134,7 +134,9 @@ fx_mats = albedo_of.pop('_fx', set())
 img_cache = {}
 for o in meshes:
     mh = part_mat.get(o.name.split('.')[0])
-    if mh in fx_mats: fx_parts.append(o.name); o['d2_fx'] = True
+    if mh: o['d2_material'] = mh
+    o['d2_fx'] = mh in fx_mats
+    if o['d2_fx']: fx_parts.append(o.name)
     png = albedo_of.get(mh)
     if not png: continue
     if png not in img_cache:
@@ -190,6 +192,6 @@ for name, d in {'front': Vector((1, 0, 0)), 'side_r': Vector((0, -1, 0)), 'front
 
 bpy.ops.object.select_all(action='DESELECT')
 for o in meshes + arms: o.select_set(True)
-bpy.ops.export_scene.gltf(filepath=os.path.join(out, 'model.glb'), use_selection=True, export_animations=bool(anim_dir))
+bpy.ops.export_scene.gltf(filepath=os.path.join(out, 'model.glb'), use_selection=True, export_extras=True, export_animations=bool(anim_dir))
 json.dump(info, open(os.path.join(out, 'info.json'), 'w', encoding='utf-8'), indent=1, ensure_ascii=False)
 print('INFO', json.dumps(info, ensure_ascii=False))
