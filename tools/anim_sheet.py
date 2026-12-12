@@ -76,7 +76,10 @@ md = [f'# {key} アニメーション候補（自動推定）', '',
       f'全 {len(rows)} 本。推定は動きの統計から。**シートで目視確認してから使うこと。** 各行の画像は左から右へ時間順（6コマ）。', '']
 for k in ['idle', 'hit', 'death', 'move', 'attack_or_action', 'pose', 'other']:
     rs = sorted([r for r in rows if r['kind_guess'] == k], key=lambda r: -r['score'])
-    if not rs: continue
+    if not rs:
+        if k in ('idle', 'hit', 'death'):
+            md += [f'## {KIND_JA[k]}（0 本）', '', '**候補なし**（動きの統計では該当なし。全体が少ない・人型でない等。シートで目視確認すること）', '']
+        continue
     md += [f'## {KIND_JA[k]}（{len(rs)} 本）', '', '| ファイル | 名前 | 秒 | シート・行 |', '|---|---|---:|---|']
     for r in rs[:25 if k in ('idle', 'hit', 'death', 'move') else 12]:
         md.append(f"| {os.path.basename(r['file'])} | {r['name'] or ''} | {r.get('seconds', '')} | {r['sheet']} {r['row']}行目 |")

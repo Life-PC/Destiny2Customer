@@ -83,16 +83,30 @@ hi = Vector((max(p.x for p in rest), max(p.y for p in rest), max(p.z for p in re
 H = max(hi.z - lo.z, 0.3)
 
 cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); sc.collection.objects.link(cam); sc.camera = cam
-cam.data.type = 'ORTHO'; cam.data.ortho_scale = H * 1.55
 sc.render.engine = 'BLENDER_WORKBENCH'
 sh = sc.display.shading; sh.light = 'STUDIO'; sh.color_type = 'MATERIAL'; sh.show_cavity = True
 sc.render.film_transparent = False; sc.render.resolution_x = sc.render.resolution_y = RES
 sc.world = bpy.data.worlds.new('w')
 d = Vector((0.75, -0.65, 0.06)).normalized()
-centre = Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, H * 0.48))
-cam.location = centre + d * H * 4; cam.rotation_euler = (-d).to_track_quat('-Z', 'Y').to_euler()
-# ground line object for reference
-bpy.ops.mesh.primitive_plane_add(size=H * 1.6, location=(centre.x, centre.y, 0))
+cam.data.type = 'ORTHO'
+if opt.get('frame') == 'mesh':
+    # frame the whole visible model (bosses: wings, cloaks and giant bodies stay in view; the data is not rescaled)
+    dg = bpy.context.evaluated_depsgraph_get(); mlo = Vector((1e9,) * 3); mhi = -mlo
+    for o in meshes:
+        if o.hide_render: continue
+        m = o.evaluated_get(dg).to_mesh()
+        for v in m.vertices:
+            w = o.matrix_world @ v.co; mlo = Vector(map(min, mlo, w)); mhi = Vector(map(max, mhi, w))
+    E = max(mhi - mlo); centre = (mlo + mhi) / 2
+    cam.data.ortho_scale = E * 1.15
+    cam.location = centre + d * E * 4; cam.data.clip_end = E * 10; cam.data.clip_start = E * 0.01
+    bpy.ops.mesh.primitive_plane_add(size=E * 1.2, location=(centre.x, centre.y, min(mlo.z, 0)))
+else:
+    cam.data.ortho_scale = H * 1.55
+    centre = Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, H * 0.48))
+    cam.location = centre + d * H * 4
+    bpy.ops.mesh.primitive_plane_add(size=H * 1.6, location=(centre.x, centre.y, 0))   # ground reference
+cam.rotation_euler = (-d).to_track_quat('-Z', 'Y').to_euler()
 
 files = sorted(f for f in os.listdir(animd) if f.lower().endswith('.fbx'))
 if LIM: files = files[:LIM]
