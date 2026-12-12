@@ -19,6 +19,12 @@ CHARM = os.environ.get('CHARM_DIR', r'D:\Tools\Charm')
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
 
+def states_db():
+    """(hash, name) → State dict {uint: uint}: which head / armour / weapon variant a named enemy uses"""
+    d = json.load(open(os.path.join(CHARM, 'EntityNames.json'), encoding='utf-8'))['EntityNames']['DESTINY2_LATEST']
+    return {(h, n): {int(k, 16): int(v, 16) for k, v in (st.get('State') or {}).items()} for h, ns in d.items() for n, st in ns.items()}
+
+
 def names_db():
     d = json.load(open(os.path.join(CHARM, 'EntityNames.json'), encoding='utf-8'))['EntityNames']['DESTINY2_LATEST']
     return {n: h for h, ns in d.items() for n in ns}
@@ -102,29 +108,53 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--name', action='append', default=[])
     ap.add_argument('--hash', action='append', default=[])
+    ap.add_argument('--job', action='append', default=[], help='key=HASH or key=Name@HASH (applies that name\'s variant State)')
     # the FBX SDK cannot write to non-ASCII paths (this repo lives under D:/作業用), so export to an ASCII folder
     ap.add_argument('--out', default=r'D:\Tools\CharmExport')
     ap.add_argument('--list')
+    ap.add_argument('--no-children', dest='no_children', action='store_true')
     a = ap.parse_args()
     db = names_db()
     if a.list:
         for n, h in sorted(db.items()):
             if re.search(a.list, n, re.I): print(h, n)
         return
-    jobs = [(n, db[n]) for n in a.name] + [(h, h) for h in a.hash]
+    jobs = [(n, db[n] + '@' + db[n]) for n in a.name] + [(h, h) for h in a.hash] + [tuple(j.split('=', 1)) for j in a.job]
+    sdb = states_db()
     Tiger = boot()
     import System
     from System.Collections.Generic import List
     from Tiger.Schema.Entity import Entity
     fr = Tiger.FileResourcer.Get()
     os.makedirs(a.out, exist_ok=True)
+    from System.Collections.Generic import Dictionary
+    from System import UInt32
     for name, h in jobs:
+        vname = None
+        if '@' in h:
+            vname, h = h.split('@', 1)
+            if vname == h: vname = next((n for (hh, n) in sdb if hh == h and n in a.name), None)
+        if os.path.exists(os.path.join(a.out, re.sub(r'[^A-Za-z0-9_-]+', '_', name))):
+            print('exists, skip', name); continue
         ent = fr.GetFile[Entity](h)
+        st = sdb.get((h, vname)) if vname else None
+        if st:   # same as Charm's list view: apply the named variant's State to the model (and physics) parent
+            dct = Dictionary[UInt32, UInt32]()
+            for k, v in st.items(): dct[UInt32(k)] = UInt32(v)
+            if ent.ModelParent is not None: ent.ModelParent.ApplyState(dct, ent.VariantMap)
+            if ent.PhysicsModelParent is not None: ent.PhysicsModelParent.ApplyState(dct, ent.VariantMap)
+            print(f'  state: {vname}', flush=True)
         lst = List[Entity](); lst.Add(ent)
+        # variant-specific heads / armour / weapons are child entities (Charm GUI: "Export children")
+        if not a.no_children:
+            for ch in ent.GetEntityChildren(): lst.Add(ch)
         print(f'exporting {name} ({h}) ...', flush=True)
         # useAnimationSelection=False: every animation of the entity (like Charm's bulk export)
-        Entity.Export(lst, re.sub(r'[^A-Za-z0-9_-]+', '_', name), a.out, None, False)
-        print('  done', flush=True)
+        try:
+            Entity.Export(lst, re.sub(r'[^A-Za-z0-9_-]+', '_', name), a.out, None, False)
+            print('  done', flush=True)
+        except Exception as e:   # one bad entity must not stop the batch
+            print('  FAILED', name, h, str(e).splitlines()[0], flush=True)
 
 
 if __name__ == '__main__':
