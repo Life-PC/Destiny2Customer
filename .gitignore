@@ -8,3 +8,5 @@ art/tests/
 art/gen/
 tools/__pycache__/
 art/gear3d/
+art/charm/
+art/enemies3d/
