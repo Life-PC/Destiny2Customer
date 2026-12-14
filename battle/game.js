@@ -1591,6 +1591,10 @@
         }
       } catch { B.poseArt = null; }
     }
+    // ?art=live: the outfit as a 3D model (guardian_<class>_<set>, local only) when one was built for it
+    B.live3d = null;
+    if (new URLSearchParams(location.search).get('art') === 'live' && window.Enemy3D && p.outfit)
+      B.live3d = await Enemy3D.create(`guardian_${p.cls}_${p.outfit.set}`).catch(() => null);
     B.guardian = Sprites.guardianRig(p.cls, vis, B.slotPal); // part-based rig (animated)
     const gc = p.ghost ? await Sprites.iconColor(img(p.ghost.i)) : null;
     B.ghostSprite = Sprites.ghostSprite(vis, gc ? { A: gc, a: Sprites.shade(gc, -50) } : null);
@@ -1667,8 +1671,12 @@
     const ringFx = (x, y, color, r = 30, dur = 450) => B.fx.push({ type: 'ring', x, y, color, r, t: 0, dur });
     const lob = (x0, y0, x1, y1, color, dur = 420) => B.fx.push({ type: 'lob', x0, y0, x1, y1, color, t: 0, dur });
 
-    // ?art=hd → smooth illustrated enemies (art/enemies_hd, SD1.5 test set); default → pixel sprites (art/enemies)
-    const ENEMY_ART_DIR = new URLSearchParams(location.search).get('art') === 'hd' ? 'enemies_hd' : 'enemies';
+    // ?art=hd → smooth illustrated enemies (art/enemies_hd, SD1.5 test set); ?art=3d → renders of the recoloured 3D models
+    // (art/enemies_3d, local only: made from extracted game assets, git-ignored); default → pixel sprites (art/enemies)
+    // ?art=live → the 3D models themselves, animated (battle/enemy3d.js; local only, falls back to enemies_3d → pixel art)
+    const ART_MODE = new URLSearchParams(location.search).get('art');
+    const LIVE_3D = ART_MODE === 'live' && window.Enemy3D;
+    const ENEMY_ART_DIR = { hd: 'enemies_hd', '3d': 'enemies_3d', live: 'enemies_3d' }[ART_MODE] || 'enemies';
     const ENEMY_ART_V = 3;   // bump when sprites in art/enemies are regenerated
     const ART_CACHE = new Map();
     function enemyArt(key) {
@@ -1690,7 +1698,10 @@
           try { const s = await Sprites.pixelatedHologram(img(e.holo), 32); e.sprites = [s, s, s]; }
           catch { e.sprites = [0, 1, 2].map(gl => Sprites.enemySprite('servitor', 'fallen', e.weak, null, gl)); }
         } else {
-          // painted pixel sprite (art/enemies/<key>.png, from tools/gen-enemies.js) when it exists; procedural art otherwise
+          // live 3D model (?art=live) → painted sprite (art/<dir>/<key>.png) → procedural art
+          const def = Content.enemyDef(e.key);
+          const live = LIVE_3D && e.fac !== 'taken' ? await Enemy3D.create(e.key).then(s => s || (def.base && Enemy3D.create(def.base))).catch(() => null) : null;
+          if (live) { e.live = live; e.sprites = [live.canvas, live.canvas, live.canvas]; return; }
           const im = await enemyArt(e.key);
           e.sprites = im ? [im, im, im] : [0, 1, 2].map(gl => Sprites.enemySprite(e.tpl, e.fac, e.weak, e.pal, gl));
         }
@@ -2204,6 +2215,7 @@
     }
     function drawEnemy(e, i, dt) {
       if (!e.sprites || (e.hp <= 0 && e.dieT <= 0)) return; // sprites load asynchronously
+      if (e.live) Enemy3D.update(e, dt);   // pose the 3D model (attack / hit / death clips) into its canvas
       const b = eBox(e);
       e.atkT = Math.max(0, e.atkT - dt / 320);
       e.kb = Math.max(0, e.kb - dt / 220);
@@ -2212,7 +2224,7 @@
       const w = b.w * grow, h = b.h * grow;
       const feetY = b.y + b.h + lunge * 6 - e.kb * 3;
       g.save();
-      if (e.dieT > 0 && e.hp <= 0) { g.globalAlpha = e.dieT; e.dieT = Math.max(0, e.dieT - dt / 600); }
+      if (e.dieT > 0 && e.hp <= 0) { g.globalAlpha = Math.min(1, e.dieT * (e.live ? 2 : 1)); e.dieT = Math.max(0, e.dieT - dt / (e.live ? 1800 : 600)); }   // live models: let the death clip play
       g.fillStyle = 'rgba(0,0,0,0.35)';
       g.beginPath(); g.ellipse(e.x, e.y + 1, w * 0.32, 3 * e.depth, 0, 0, Math.PI * 2); g.fill();
       if (e.boss) { g.fillStyle = (e.aura || '#ffd28a') + '30'; g.beginPath(); g.ellipse(e.x, b.cy, w * 0.6, h * 0.55, 0, 0, Math.PI * 2); g.fill(); }
@@ -2291,7 +2303,15 @@
       const weapon = wsp ? { sprite: wsp.sprite, gx: wsp.gx, gy: wsp.gy, scale: 0.85, flash: B.pAtkT > 0.5 ? B.pAtkT : 0 } : null;
       const ox = PX - 33 * PSC, oy = PY - 62 * PSC;
       const blink = B.pHitT > 0 && Math.floor(B.time / 60) % 2;
-      if (B.poseArt) {
+      if (B.live3d) {
+        // 3D outfit model: game motions pick the clip (hit when struck), drawn like the pose art (feet on the ground)
+        const L = B.live3d, cv = L.canvas;
+        Enemy3D.updatePlayer(L, B.motion?.type || (B.pHitT > 0.6 ? 'hit' : null), dt);
+        const h = 64 * PSC * 1.25, w = cv.width * h / cv.height;
+        const fx = b.cx + pose.dx * PSC * 0.35, fy = PY + Math.min(0, pose.dy) * PSC * 0.3;
+        if (!blink) { g.save(); g.imageSmoothingEnabled = true; g.drawImage(cv, fx - w / 2, fy - h, w, h); g.restore(); }
+        B.handPt = { x: fx + h * 0.25, y: fy - h * 0.55 };
+      } else if (B.poseArt) {
         // one-piece outfit art: the pose image for the current motion, whole body moved (feet on the ground)
         const A = B.poseArt, mt = B.motion?.type;
         const M = mt === 'super' ? A.superMeta : A.meta;

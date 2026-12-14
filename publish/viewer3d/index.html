@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D2 MOBIUS 3D Enemy Viewer</title>
+<style>
+  :root { --bg: #14151c; --panel: #1f2130cc; --line: #3a3d52; --text: #e8e9f2; --dim: #9a9cb0; --acc: #ffd28a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.4 'Noto Sans JP', system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  .ui { position: fixed; left: 12px; top: 12px; width: 240px; max-height: calc(100% - 24px); overflow: auto; background: var(--panel);
+        border: 1px solid var(--line); border-radius: 10px; padding: 12px; backdrop-filter: blur(6px); }
+  h1 { font-size: 13px; letter-spacing: .08em; margin: 0 0 10px; color: var(--acc); }
+  label { display: block; font-size: 12px; color: var(--dim); margin: 10px 0 4px; }
+  select { width: 100%; padding: 6px; background: #12131a; color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+  .clips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .clips button, .row button { padding: 4px 8px; font-size: 12px; background: #12131a; color: var(--text); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  .clips button.on { background: var(--acc); color: #1a1a1a; border-color: var(--acc); }
+  .row { display: flex; gap: 6px; margin-top: 10px; align-items: center; font-size: 12px; color: var(--dim); }
+  input[type=range] { flex: 1; }
+  .msg { position: fixed; inset: 0; display: grid; place-items: center; color: var(--dim); pointer-events: none; }
+</style>
+<script type="importmap">{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script>
+</head>
+<body>
+<div class="ui">
+  <h1>D2 MOBIUS · 3D ENEMY</h1>
+  <label for="model">敵</label><select id="model"></select>
+  <label>アニメーション</label><div class="clips" id="clips"></div>
+  <div class="row">速さ <input id="speed" type="range" min="0" max="2" step="0.05" value="1"><span id="sv">1.0</span></div>
+  <div class="row"><button id="face">右向きにする</button><button id="spin">回転</button></div>
+</div>
+<div class="msg" id="msg">読み込み中…</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+// models.json: [{ "key": "hobgoblin", "name": "ホブゴブリン", "glb": "hobgoblin/anim.glb" }, ...] (paths relative to the list)
+const LIST = new URLSearchParams(location.search).get('list') || '/_work/battle3d/models.json';
+const $ = id => document.getElementById(id);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14151c);
+scene.fog = new THREE.Fog(0x14151c, 20, 60);
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.05, 500);
+const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xb8c4ff, 0x30283a, 1.2));
+const key = new THREE.DirectionalLight(0xffffff, 2.6); key.position.set(3, 6, 5); scene.add(key);
+const rim = new THREE.DirectionalLight(0xbfd8ff, 3.2); rim.position.set(-4, 3, -6); scene.add(rim);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 }));
+floor.rotation.x = -Math.PI / 2; scene.add(floor);
+
+const loader = new GLTFLoader(); const clock = new THREE.Clock();
+let root = null, mixer = null, action = null, spin = false, list = [];
+
+async function init() {
+  const base = new URL(LIST, location.href);
+  try { list = await (await fetch(base)).json(); } catch { $('msg').textContent = `一覧 ${LIST} を読めません`; return; }
+  list.forEach((m, i) => $('model').add(new Option(m.name || m.key, i)));
+  $('model').onchange = () => load(list[$('model').value], base);
+  load(list[0], base);
+}
+function load(m, base) {
+  $('msg').textContent = '読み込み中…';
+  loader.load(new URL(m.glb, base).href, gltf => {
+    if (root) scene.remove(root);
+    root = gltf.scene; scene.add(root);
+    root.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+    const box = new THREE.Box3().setFromObject(root), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    root.position.sub(new THREE.Vector3(c.x, box.min.y, c.z));
+    const h = Math.max(size.y, size.x * 0.6, size.z * 0.6);
+    floor.scale.setScalar(Math.max(size.x, size.z) * 0.7);
+    camera.position.set(0, h * 0.6, h * 2.6); controls.target.set(0, h * 0.45, 0); controls.update();
+    faceRight();
+    mixer = new THREE.AnimationMixer(root); action = null;
+    const el = $('clips'); el.innerHTML = '';
+    const clips = [...gltf.animations].sort((a, b) => a.name.localeCompare(b.name));
+    clips.forEach(cl => {
+      const b = document.createElement('button'); b.textContent = cl.name; b.onclick = () => play(cl, b); el.append(b);
+      if (!action && cl.name.startsWith('idle')) play(cl, b);
+    });
+    if (!action && clips[0]) play(clips[0], el.firstChild);
+    $('msg').textContent = '';
+  }, undefined, () => { $('msg').textContent = `${m.glb} を読めません`; });
+}
+function play(clip, btn) {
+  const next = mixer.clipAction(clip); next.reset().play();
+  if (action && action !== next) action.crossFadeTo(next, 0.25, false);
+  action = next;
+  document.querySelectorAll('.clips button').forEach(b => b.classList.toggle('on', b === btn));
+}
+// glTF models face +X: rotate so the enemy faces screen-right with a little 3/4 toward the camera
+function faceRight() { if (root) root.rotation.y = -0.45; }
+$('face').onclick = faceRight;
+$('spin').onclick = () => { spin = !spin; };
+$('speed').oninput = e => { $('sv').textContent = (+e.target.value).toFixed(1); };
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+renderer.setAnimationLoop(() => {
+  const dt = clock.getDelta();
+  if (mixer) mixer.update(dt * +$('speed').value);
+  if (spin && root) root.rotation.y += dt * 0.6;
+  controls.update(); renderer.render(scene, camera);
+});
+init();
+</script>
+</body>
+</html>

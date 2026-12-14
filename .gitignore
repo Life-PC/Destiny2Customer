@@ -11,3 +11,7 @@ art/gear3d/
 art/charm/
 art/enemies3d/
 art/guardian3d/
+
+# local work data (Bungie-derived extractions, delivery zips, memos) - never commit
+_work/
+battle/art/enemies_3d/
