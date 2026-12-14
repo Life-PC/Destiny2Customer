@@ -1236,6 +1236,7 @@
         <button type="button" class="T-start"><i></i>TAP TO START<i></i></button>
         ${S ? `<button type="button" class="T-news"><div class="H-ptitle">NEWS</div><div class="T-nb">${act ? `<img src="${img(act.img)}" alt="">` : ''}<div><b>${esc(st.name)}</b><small>次のクエスト · 第1章 光の環</small></div></div></button>` : ''}
         <div class="T-ver">— v1.0</div>
+        <div class="T-legal">非公式ファンゲーム · Bungie とは無関係です · Destiny 2 および関連する名称・画像・モデルは Bungie, Inc. の著作物・商標です</div>
       </div>`;
     const job = S ? activeJob() : null;
     $('.T-bg img').onerror = e => {   // no title art yet → activity image + CSS moon

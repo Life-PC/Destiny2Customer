@@ -1,0 +1,97 @@
+[
+ {
+  "key": "acolyte",
+  "name": "アコライト",
+  "glb": "acolyte.glb"
+ },
+ {
+  "key": "captain",
+  "name": "キャプテン",
+  "glb": "captain.glb"
+ },
+ {
+  "key": "centurion",
+  "name": "センチュリオン",
+  "glb": "centurion.glb"
+ },
+ {
+  "key": "dreg",
+  "name": "ドレッグ",
+  "glb": "dreg.glb"
+ },
+ {
+  "key": "fanatic",
+  "name": "ファナティック",
+  "glb": "fanatic.glb"
+ },
+ {
+  "key": "goblin",
+  "name": "ゴブリン",
+  "glb": "goblin.glb"
+ },
+ {
+  "key": "harpy",
+  "name": "ハーピー",
+  "glb": "harpy.glb"
+ },
+ {
+  "key": "hobgoblin",
+  "name": "ホブゴブリン",
+  "glb": "hobgoblin.glb"
+ },
+ {
+  "key": "hydra",
+  "name": "ハイドラ",
+  "glb": "hydra.glb"
+ },
+ {
+  "key": "knight",
+  "name": "ナイト",
+  "glb": "knight.glb"
+ },
+ {
+  "key": "legionary",
+  "name": "レギオネア",
+  "glb": "legionary.glb"
+ },
+ {
+  "key": "minotaur",
+  "name": "ミノタウロス",
+  "glb": "minotaur.glb"
+ },
+ {
+  "key": "phalanx",
+  "name": "ファランクス",
+  "glb": "phalanx.glb"
+ },
+ {
+  "key": "psion",
+  "name": "サイオン",
+  "glb": "psion.glb"
+ },
+ {
+  "key": "servitor",
+  "name": "サーヴィター",
+  "glb": "servitor.glb"
+ },
+ {
+  "key": "thrall",
+  "name": "スラル",
+  "glb": "thrall.glb"
+ },
+ {
+  "key": "vandal",
+  "name": "ヴァンダル",
+  "glb": "vandal.glb"
+ },
+ {
+  "key": "wizard",
+  "name": "ウィザード",
+  "glb": "wizard.glb"
+ },
+ {
+  "key": "guardian_0_2461275960",
+  "name": "タイタン（初期装備）",
+  "glb": "guardian_0_2461275960.glb"
+ }
+]

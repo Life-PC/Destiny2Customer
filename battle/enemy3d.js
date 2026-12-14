@@ -4,12 +4,12 @@
  * enemy's glTF model (three.js AnimationMixer) and copies one shared WebGL render into that canvas. Game events drive
  * the clips: atkT rising → attack, hitT rising → hit, hp ≤ 0 → death, otherwise idle.
  *
- * The models come from ../_work/battle3d/models.json (local, git-ignored: made from extracted game assets), so on the
- * public site nothing loads and the game falls back to the 2D art.
+ * The models come from art/models3d/models.json: fan-made recolours of Destiny 2 game models (Bungie's assets; this is
+ * an unofficial, non-commercial fan game). If the list or a model fails to load the game falls back to the 2D art.
  */
 (() => {
   const THREE_URL = 'https://esm.sh/three@0.170.0';
-  const LIST_URL = '../_work/battle3d/models.json';
+  const LIST_URL = 'art/models3d/models.json';
   const PX_H = 320;                 // canvas height of one enemy (game.js scales painted sprites by height)
   // camera direction (glTF y-up). Models face +X; this view shows them facing screen-right in 3/4.
   const VIEW = [0.42, 0.12, 0.9];

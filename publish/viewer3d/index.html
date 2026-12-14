@@ -40,7 +40,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // models.json: [{ "key": "hobgoblin", "name": "ホブゴブリン", "glb": "hobgoblin/anim.glb" }, ...] (paths relative to the list)
-const LIST = new URLSearchParams(location.search).get('list') || '/_work/battle3d/models.json';
+const LIST = new URLSearchParams(location.search).get('list') || '../../battle/art/models3d/models.json';
 const $ = id => document.getElementById(id);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
