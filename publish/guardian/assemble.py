@@ -1,8 +1,8 @@
 """Blender: guardian rig + armour pieces (Charm, skinned to the rig) + dyed textures → one glb; optional pose render.
 blender -b -P assemble.py -- <out.glb> [preview.png]"""
-import bpy, sys, os, glob, math, mathutils
+import bpy, sys, os, glob, math, mathutils, json
 a = sys.argv[sys.argv.index('--') + 1:]; OUT = a[0]; PNG = a[1] if len(a) > 1 else None
-G = 'D:/Tools/CharmExportGuardianSk'; TEX = os.environ.get('TEX', 'D:/作業用/D2Mobius/_work/guardian/tex')
+G = os.environ.get('G', 'D:/Tools/CharmExportGuardianSk'); TEX = os.environ.get('TEX', 'D:/作業用/D2Mobius/_work/guardian/tex')
 RIG = 'D:/D2Mobius_extract/guardian/rig/guardian_rig.fbx'
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene
 def imp(path):
@@ -13,7 +13,7 @@ def imp(path):
         if o.parent is None: o.rotation_euler = (0, 0, 0); o.scale = (1, 1, 1)
         # (mesh data is already in metres / z-up bone space; only the object transforms are off)
         if o.type == 'MESH':   # Charm's per-vertex dye-slot colours would be exported as COLOR_0 and tint the mesh in three.js
-            for n in list(o.data.color_attributes.keys()): o.data.color_attributes.remove(o.data.color_attributes[n])
+            for n in [n for n in o.data.color_attributes.keys() if n != 'slots']: o.data.color_attributes.remove(o.data.color_attributes[n])
     return new
 rig_objs = imp(RIG)
 arm = next(o for o in rig_objs if o.type == 'ARMATURE'); arm.name = 'GuardianRig'
@@ -36,6 +36,27 @@ for d in sorted(glob.glob(f'{G}/*_1')):
         for m in o.modifiers:
             if m.type == 'ARMATURE': m.object = arm
         part = o.name.split('_')[0]
+        # parts without a dyemap (newer sets, exotics): dye slot per vertex in 'slots' (R 85/170/255 = armour / armour
+        # accent / cloth, G 85/170/255 = cloth accent / suit / suit accent) → vertex colour x grey detail texture
+        nodye = os.path.exists(f'{TEX}/{part}.nodye') and 'slots' in o.data.color_attributes
+        if nodye:
+            pal = json.load(open(f'{TEX}/palette.json'))
+            order = ['armor', 'armor2', 'cloth', 'cloth2', 'suit', 'suit2']
+            src = o.data.color_attributes['slots']; dst = o.data.color_attributes.new('dcol', 'BYTE_COLOR', 'CORNER')
+            for i, d in enumerate(src.data):
+                r, g = round(d.color_srgb[0] * 3), round(d.color_srgb[1] * 3)
+                k = order[r - 1] if r else order[2 + g] if g else 'armor'
+                dst.data[i].color_srgb = tuple(pal[k]) + (1,)
+            part_m = part + '_slots'
+            if part_m not in mats:
+                mt = bpy.data.materials.new(part_m); mt.use_nodes = True; nt = mt.node_tree; bs = nt.nodes['Principled BSDF']
+                tn = nt.nodes.new('ShaderNodeTexImage'); tn.image = bpy.data.images.load(f'{TEX}/{part}.png')
+                ca = nt.nodes.new('ShaderNodeVertexColor'); ca.layer_name = 'dcol'
+                mx = nt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.blend_type = 'MULTIPLY'; mx.inputs['Factor'].default_value = 1
+                nt.links.new(tn.outputs['Color'], mx.inputs['A']); nt.links.new(ca.outputs['Color'], mx.inputs['B'])
+                nt.links.new(mx.outputs['Result'], bs.inputs['Base Color']); bs.inputs['Roughness'].default_value = 0.45; mats[part_m] = mt
+        if 'slots' in o.data.color_attributes: o.data.color_attributes.remove(o.data.color_attributes['slots'])
+        if nodye: o.data.materials.clear(); o.data.materials.append(mats[part + '_slots']); continue
         if part not in mats and os.path.exists(f'{TEX}/{part}.png'):
             mt = bpy.data.materials.new(f'{part}_dyed'); mt.use_nodes = True
             bs = mt.node_tree.nodes['Principled BSDF']; tn = mt.node_tree.nodes.new('ShaderNodeTexImage')

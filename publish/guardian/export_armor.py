@@ -6,7 +6,7 @@ import System
 from System.Collections.Generic import List
 from Tiger.Schema.Entity import Entity
 from Tiger.Schema.Investment import Investment
-OUT = r'D:\Tools\CharmExportGuardianSk'; os.makedirs(OUT, exist_ok=True)
+OUT = os.environ.get('OUT', r'D:\Tools\CharmExportGuardianSk'); os.makedirs(OUT, exist_ok=True)
 from System.Reflection import BindingFlags as BF
 lz = System.Type.GetType('Tiger.Schema.Investment.Investment, Tiger').BaseType
 lz.GetMethod('LazyInit', BF.Public | BF.NonPublic | BF.Static).Invoke(None, None)   # Charm initialises Investment on first use

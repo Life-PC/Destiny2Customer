@@ -93,5 +93,15 @@
   "key": "guardian_0_2461275960",
   "name": "タイタン（初期装備）",
   "glb": "guardian_0_2461275960.glb"
+ },
+ {
+  "key": "guardian_1_741162535",
+  "name": "ハンター（初期装備）",
+  "glb": "guardian_1_741162535.glb"
+ },
+ {
+  "key": "guardian_2_774717709",
+  "name": "ウォーロック（初期装備）",
+  "glb": "guardian_2_774717709.glb"
  }
 ]

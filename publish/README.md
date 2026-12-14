@@ -37,8 +37,11 @@ three.js（CDN）で glb を表示し、アニメーションを切り替える�
 |---|---|
 | `export_armor.py` | Charm（画面なし）で鎧のアイテムハッシュ → 実体 → FBX。ガーディアンの骨格 80C304B9 を override skeleton に渡すとスキンウェイト付きで出る（`_0` = 女性、`_1` = 男性） |
 | `dye_bake.py` | 鎧の gear テクスチャ（albedo + dyemap）から独自配色で色を焼く。dyemap の色で枠が決まる: 黒 = 装甲、赤 = 装甲アクセント、黄 = 布、緑 = 布アクセント、シアン = インナー・ブーツ、青 = インナーアクセント |
+| (新しめの防具・エキゾチック) | dyemap が無い部位は頂点属性 `slots` が染色枠（R 85/170/255 = 装甲 / 装甲アクセント / 布、G 85/170/255 = 布アクセント / インナー / インナーアクセント）。`dye_bake.py` は灰色の質感だけ焼き、`assemble.py` が頂点色で塗る |
 | `assemble.py` | 骨格 + 5 部位を 1 体に組み立てて glb に。メッシュの頂点はもともと骨と同じ空間なので、リグ直下に変換なしで付ける。手は鎧ではなく体の実体 80C304B9 にある。`CLIPS="idle_1=<fbx>,..."` でアニメを骨ごとのワールド姿勢で写して NLA トラックに |
 | `export_weapon.py` | 武器アイテムの全パーツ（装飾込み）を FBX に。最初の実体がメインの外装。頂点属性 `slots` の R 値が塗り分け（103 = メイン塗装、255 = 黒い金属、23 = グレー部品、G 23 = トリム）。`assemble.py` に `WEAPON="<dir>|part,..."` で右手のグリップ骨に付く |
 | `scan_anims.py` | ガーディアンのアニメ 2,160 本の名前・種類（Base / Additive / Replacement）・頭や腰の高さ・移動量を計測 |
+
+クラス別: `OUT=<dir> export_armor.py <5部位>` → `dye_bake.py <dir> <tex> titan_hero|hunter_hero|warlock_hero` → `G=<dir> TEX=<tex> assemble.py`。
 
 ゲームでは `?art=live` のとき、装備中のアウトフィットに `guardian_<クラス>_<セット>` のモデルがあればプレイヤーも 3D で描く（`battle/enemy3d.js` の `updatePlayer`。射撃・近接・グレネード・スーパー・被弾で対応するクリップ）。
