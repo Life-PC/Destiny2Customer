@@ -29,6 +29,12 @@ picked, count = [], {}
 # rig; sample the deformed mesh and reject clips whose lowest point leaves the floor or whose top grows far past rest
 main = max(arms, key=lambda o: len(o.data.bones)) if arms else None
 bodym = [o for o in sc.objects if o.type == 'MESH' and main and o.find_armature() == main]
+# capes and robes can hang to the floor while the feet are up: also watch the pelvis
+try: PELVIS = next(b['name'] for b in json.load(open(os.path.join(ent, 'bones.json'), encoding='utf-8'))['bones'] if b.get('guess') == 'pelvis')
+except Exception: PELVIS = None
+def pelvis_z():
+    if not main or PELVIS not in main.pose.bones: return None
+    return (main.matrix_world @ main.pose.bones[PELVIS].head).z
 def extent():
     dg = bpy.context.evaluated_depsgraph_get(); lo, hi = 1e9, -1e9
     for o in bodym:
@@ -38,14 +44,18 @@ def extent():
         e.to_mesh_clear()
     return lo, hi
 FLYERS = {'harpy', 'servitor', 'wizard', 'hydra'}   # hover by design: no floor check
+PREST = None
 REST = extent() if bodym and os.path.basename(ent.rstrip('\\/')) not in FLYERS else None
+bpy.context.view_layer.update(); PREST = pelvis_z()
 def standing(act, top=1.45):
     ad = main.animation_data or main.animation_data_create(); ad.action = act
     if len(act.slots): ad.action_slot = act.slots[0]
     f0, f1 = map(int, act.frame_range); ok = True; peak = 0
     for f in range(f0, f1 + 1, max(1, (f1 - f0) // 5)):
         sc.frame_set(f); lo, hi = extent(); peak = max(peak, hi)
-        span = REST[1] - REST[0]
+        span = REST[1] - REST[0]; pz = pelvis_z()
+        if os.environ.get('DBG'): print('  dbg', act.name, f, round(lo, 2), round(hi, 2), pz and round(pz, 2), PREST and round(PREST, 2))
+        if PREST and pz is not None and pz > PREST * 1.08: ok = False; break
         if abs(lo - REST[0]) > 0.15 or not span * 0.7 < hi - REST[0] < span * top: ok = False; break
     ad.action = None; sc.frame_set(0)
     LAST[0] = peak
@@ -74,6 +84,7 @@ for c in named:
     name = f"{LABEL[k]}_{count[k]}" + (f"_{c['name']}" if c['name'] else '')
     act.name = name
     if k == 'idle': PEAK[name] = LAST[0]
+    print('PICK', name, c['file'])
     for arm in arms:
         if set(arm.data.bones.keys()) <= fb:
             ad = arm.animation_data or arm.animation_data_create()
