@@ -57,6 +57,7 @@
     if (!gltf) return null;
     const model = SkeletonUtils.clone(gltf.scene);
     model.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+    if (!key.startsWith('guardian_')) model.rotation.y = Math.PI;   // models face +x (screen right); enemies stand on the right and face the player
     const scene = new T.Scene();
     scene.add(new T.HemisphereLight(0xc8d0ff, 0x2a2430, 1.3));
     const key1 = new T.DirectionalLight(0xffffff, 2.6); key1.position.set(4, 6, 6); scene.add(key1);

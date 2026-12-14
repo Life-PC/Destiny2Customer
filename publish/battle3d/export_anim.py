@@ -5,6 +5,20 @@ a = sys.argv[sys.argv.index('--') + 1:]
 glb, ent, out = a[:3]; PER = int(a[3]) if len(a) > 3 else 2
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene
 bpy.ops.import_scene.gltf(filepath=glb, bone_heuristic='BLENDER')
+# held weapon: its own one-bone armature (bone 4A0810C4), which the clips never move → skin it to the body bone at the
+# same rest position (the right-hand finger / grip bone) so it follows the hand
+body = max((o for o in sc.objects if o.type == 'ARMATURE' and len(o.data.bones) > 1), key=lambda o: len(o.data.bones), default=None)
+for W in [o for o in sc.objects if o.type == 'ARMATURE' and len(o.data.bones) == 1 and body]:
+    wb = W.data.bones[0]; wpos = W.matrix_world @ wb.head_local
+    grip = min(body.data.bones, key=lambda b: ((body.matrix_world @ b.head_local) - wpos).length)
+    for m in [o for o in sc.objects if o.type == 'MESH' and o.find_armature() == W]:
+        vg = m.vertex_groups.get(wb.name)
+        if vg: vg.name = grip.name
+        mw = m.matrix_world.copy(); m.parent = body; m.matrix_world = mw
+        for md in m.modifiers:
+            if md.type == 'ARMATURE': md.object = body
+    print('WEAPON', W.name, '->', grip.name, round(((body.matrix_world @ grip.head_local) - wpos).length, 4))
+    bpy.data.objects.remove(W, do_unlink=True)
 keep = set(sc.objects); arms = [o for o in sc.objects if o.type == 'ARMATURE' and len(o.data.bones) > 1]
 cat = json.load(open(os.path.join(ent, 'animations_catalog', 'index.json'), encoding='utf-8'))['clips']
 LABEL = {'idle': 'idle', 'attack_or_action': 'action', 'hit': 'hit', 'death': 'death'}
