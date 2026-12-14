@@ -23,8 +23,34 @@ keep = set(sc.objects); arms = [o for o in sc.objects if o.type == 'ARMATURE' an
 cat = json.load(open(os.path.join(ent, 'animations_catalog', 'index.json'), encoding='utf-8'))['clips']
 LABEL = {'idle': 'idle', 'attack_or_action': 'action', 'hit': 'hit', 'death': 'death'}
 LIMIT = {'attack_or_action': 5}
-PRIO = ['melee', 'attack', 'fire', 'throw', 'grenade', 'taunt', 'brace', 'shoot', 'slam', 'charge']
+PRIO = ['flinch', 'melee', 'attack', 'fire', 'throw', 'grenade', 'taunt', 'brace', 'shoot', 'slam', 'charge']
 picked, count = [], {}
+# idle / hit must keep the body standing: some 'idle' clips are perches (feet ~1 m up) and some 'hit' clips stretch the
+# rig; sample the deformed mesh and reject clips whose lowest point leaves the floor or whose top grows far past rest
+main = max(arms, key=lambda o: len(o.data.bones)) if arms else None
+bodym = [o for o in sc.objects if o.type == 'MESH' and main and o.find_armature() == main]
+def extent():
+    dg = bpy.context.evaluated_depsgraph_get(); lo, hi = 1e9, -1e9
+    for o in bodym:
+        e = o.evaluated_get(dg); m = e.to_mesh()
+        for v in list(m.vertices)[::7]:
+            z = (o.matrix_world @ v.co).z; lo = min(lo, z); hi = max(hi, z)
+        e.to_mesh_clear()
+    return lo, hi
+FLYERS = {'harpy', 'servitor', 'wizard', 'hydra'}   # hover by design: no floor check
+REST = extent() if bodym and os.path.basename(ent.rstrip('\\/')) not in FLYERS else None
+def standing(act, top=1.45):
+    ad = main.animation_data or main.animation_data_create(); ad.action = act
+    if len(act.slots): ad.action_slot = act.slots[0]
+    f0, f1 = map(int, act.frame_range); ok = True; peak = 0
+    for f in range(f0, f1 + 1, max(1, (f1 - f0) // 5)):
+        sc.frame_set(f); lo, hi = extent(); peak = max(peak, hi)
+        span = REST[1] - REST[0]
+        if abs(lo - REST[0]) > 0.15 or not span * 0.7 < hi - REST[0] < span * top: ok = False; break
+    ad.action = None; sc.frame_set(0)
+    LAST[0] = peak
+    return ok
+PEAK, LAST = {}, [0]
 def prio(c):
     n = (c['name'] or '').lower()
     return (c['name'] is None, next((i for i, p in enumerate(PRIO) if p in n), 99), -c.get('score', 0))
@@ -41,9 +67,13 @@ for c in named:
         if o not in keep: bpy.data.objects.remove(o, do_unlink=True)
     new = [x for x in bpy.data.actions if x not in before]
     if not new or new[0].name.endswith('Additive'): continue
-    act = new[0]; count[k] = count.get(k, 0) + 1; seen.add(c['name'])
+    act = new[0]
+    if k in ('idle', 'hit') and REST and not standing(act, 1.45 if k == 'idle' else 1.25):
+        print('SKIP', k, c['file']); bpy.data.actions.remove(act); continue
+    count[k] = count.get(k, 0) + 1; seen.add(c['name'])
     name = f"{LABEL[k]}_{count[k]}" + (f"_{c['name']}" if c['name'] else '')
     act.name = name
+    if k == 'idle': PEAK[name] = LAST[0]
     for arm in arms:
         if set(arm.data.bones.keys()) <= fb:
             ad = arm.animation_data or arm.animation_data_create()
@@ -51,6 +81,22 @@ for c in named:
             st = tr.strips.new(name, int(act.frame_range[0]), act)
             if len(act.slots): st.action_slot = act.slots[0]
     picked.append(name)
+# the game plays idle_1 as the standing pose: make it the calmest idle (lowest peak, e.g. not a gun raised overhead)
+idles = sorted([n for n in picked if n.startswith('idle_')], key=lambda n: PEAK.get(n, 0))
+if len(idles) > 1:
+    for arm in arms:
+        for tr in (arm.animation_data.nla_tracks if arm.animation_data else []):
+            if tr.name in idles: tr.name = tr.name + '~'
+    ren = {old: f'idle_{i + 1}' + old[old.index('_', 5):] if old.count('_') > 1 else f'idle_{i + 1}' for i, old in enumerate(idles)}
+    for arm in arms:
+        for tr in (arm.animation_data.nla_tracks if arm.animation_data else []):
+            if tr.name.endswith('~'): o = tr.name[:-1]; tr.name = ren[o]; tr.strips[0].name = ren[o]
+    for o, n in ren.items():
+        a2 = bpy.data.actions.get(o)
+        if a2: a2.name = n + '~'
+    for a2 in bpy.data.actions:
+        if a2.name.endswith('~'): a2.name = a2.name[:-1]
+    picked = [ren.get(n, n) for n in picked]
 print('CLIPS', picked)
 for arm in arms:
     if arm.animation_data: arm.animation_data.action = None
