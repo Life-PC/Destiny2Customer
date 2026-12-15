@@ -44,4 +44,19 @@ three.js（CDN）で glb を表示し、アニメーションを切り替える�
 
 クラス別: `OUT=<dir> export_armor.py <5部位>` → `dye_bake.py <dir> <tex> titan_hero|hunter_hero|warlock_hero` → `G=<dir> TEX=<tex> assemble.py`。
 
-ゲームでは `?art=live` のとき、装備中のアウトフィットに `guardian_<クラス>_<セット>` のモデルがあればプレイヤーも 3D で描く（`battle/enemy3d.js` の `updatePlayer`。射撃・近接・グレネード・スーパー・被弾で対応するクリップ）。
+| `export_armor_batch.py` | 防具を一括で書き出す（Charm を 1 回だけ起動、男性の実体のみ、済みはスキップ）。`python export_armor_batch.py <ハッシュ一覧> <出力先>` |
+
+## armor3d/ — 部位ごとに付け替えられる 3D ガーディアン
+ゲームの 5 部位（頭・腕・胴・脚・クラス装備）を個別に付け替え、その場で 3D モデルも着替える仕組み。
+| ファイル | 役割 |
+|---|---|
+| `tex_prep.py` | 部位ごとのテクスチャ: albedo → 灰色の質感（256px）、dyemap → 染色枠マップ（256px） |
+| `piece_convert.py` | Blender: 1 部位を軽い glb に（Draco 圧縮、平均約 0.1MB）。色は焼かない。dyemap のある部位は染色枠マップを emissive テクスチャに、無い部位は頂点色 `slots` を COLOR_0 に入れ、マテリアルの extras `d2_dye` に `map` / `vertex` |
+| `convert_all.sh` | 書き出し済みの全部位を変換して `battle/art/armor3d/parts/` と `parts.json` を更新 |
+
+体（骨格・手・ライフル・クラス別アニメ）は `assemble.py` を防具なし（空フォルダの `G`）で回した `rig_<クラス>.glb`。
+ゲーム（`battle/enemy3d.js` の `createGuardian` / `setPieces`）は部位 glb の SkinnedMesh を体の同名の骨に付け直し、
+シェーダーで「灰色の質感 × 染色枠ごとのクラス配色」に塗る。付け替えは変わった部位の glb だけを読み込む。
+3D モデルの無い部位（古いコモン・レア、D2 から取り込んだ防具）は、そのクラスの最初のシリーズの同じ部位で代用。
+
+ゲームでは `?art=live` のとき、GEAR 画面とバトルのプレイヤーを 3D で描く（バトルは `updatePlayer`。射撃・近接・グレネード・スーパー・被弾で対応するクリップ）。

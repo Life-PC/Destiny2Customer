@@ -216,9 +216,9 @@
     },
   };
 
-  /* ---------- Armor series full-set effects (original) ----------
-   * Every armor series (DestinyEquipableItemSetDefinition) gets one effect, chosen
-   * deterministically from the set hash. Only active with the FULL set equipped. */
+  /* ---------- Armor series effects (original) ----------
+   * Every armor series (DestinyEquipableItemSetDefinition) gets a 4-piece effect and a smaller 2-piece bonus,
+   * chosen deterministically from the set hash. Effects of two series stack (2 + 2 pieces, or 4 + an exotic). */
   const SET_EFFECTS = [
     { id: 'hp', n: '体力 +100' },
     { id: 'atk', n: '与ダメージ +10%' },
@@ -237,6 +237,22 @@
     const id = SET_EFFECT_BY_NAME[setName];
     if (id) return SET_EFFECTS.find(e => e.id === id);
     return SET_EFFECTS[Number(setHash) % SET_EFFECTS.length];
+  }
+  // 2-piece bonus: half strength (v) of a scalable effect, never the series' own 4-piece effect
+  const SET_BONUS2 = [
+    { id: 'hp', n: '体力 +50', v: 0.5 },
+    { id: 'atk', n: '与ダメージ +5%', v: 0.5 },
+    { id: 'brk', n: 'ブレイク力 +12%', v: 0.5 },
+    { id: 'super', n: '戦闘開始時スーパー +15%', v: 0.5 },
+    { id: 'dr', n: '被ダメージ -5%', v: 0.5 },
+    { id: 'heal', n: '回復量 +15%', v: 0.5 },
+    { id: 'crit', n: 'クリティカル率 +5%', v: 0.5 },
+    { id: 'ability', n: 'アビリティ与ダメージ +10%', v: 0.5 },
+  ];
+  function setBonus2For(setHash, setName) {
+    const four = setEffectFor(setHash, setName).id;
+    const list = SET_BONUS2.filter(b => b.id !== four);
+    return list[Math.floor(Number(setHash) / SET_EFFECTS.length) % list.length];
   }
 
   /* ---------- Job naming ---------- */
@@ -348,6 +364,6 @@
 
   root.Content = {
     DT_ELEMENT, ELEMENT_NAME, CLASS_NAME, ENEMIES, BOSSES, enemyDef, STAGES, PROLOGUE, STORY,
-    SET_EFFECTS, setEffectFor, suggestJobName, jobNameFor, GHOST_PERKS, ghostPerksFor, GUARD, OUTFIT_ART, outfitArt, SUPER_POSE, superPose,
+    SET_EFFECTS, setEffectFor, SET_BONUS2, setBonus2For, suggestJobName, jobNameFor, GHOST_PERKS, ghostPerksFor, GUARD, OUTFIT_ART, outfitArt, SUPER_POSE, superPose,
   };
 })(window);
