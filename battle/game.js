@@ -16,6 +16,9 @@
   const SLOT_NAME = { kin: 'キネティック', ene: 'エネルギー', pow: 'パワー', head: '頭', arms: '腕', chest: '胴体', legs: '脚', cls: 'クラス装備' };
   const ARMOR_SLOTS = ['head', 'arms', 'chest', 'legs', 'cls'];
   // 3D guardian dye colours per class (sRGB), after the pixel sprites: armour, armour accent, cloth, cloth accent, suit, suit accent
+  // Art mode: 3D (live models, the default) unless ?art=2d (pixel art), ?art=hd or ?art=3d (pre-rendered images)
+  const ART_MODE = new URLSearchParams(location.search).get('art') || 'live';
+  const LIVE3D = () => ART_MODE === 'live' && !!window.Enemy3D;
   const guardianPieces = look => Object.fromEntries(ARMOR_SLOTS.map(sl => [sl, look.pieces[sl]?.h || null]));
   // a piece without a 3D model (old common / rare drops, D2 imports) shows the class's first series piece
   const guardianFallback = cls => Object.fromEntries(ARMOR_SLOTS.map(sl => [sl, armorPool(cls).leg[sl][0]?.h || null]));
@@ -1289,10 +1292,10 @@
     $('.chg', body).onclick = () => openPicker(cls, gearSel || ARMOR_SLOTS.find(sl => !items[sl]) || 'head');
     gearHero3D($('.G-char', body), cls, p.oi);
   }
-  // ?art=live: the GEAR screen shows the 3D guardian; one per class is kept, so changing a piece only swaps that piece
+  // 3D mode: the GEAR screen shows the 3D guardian; one per class is kept, so changing a piece only swaps that piece
   const gear3d = {};
   function gearHero3D(box, cls, look) {
-    if (new URLSearchParams(location.search).get('art') !== 'live' || !window.Enemy3D) return;
+    if (!LIVE3D()) return;
     gear3d[cls] ||= Enemy3D.createGuardian(cls, guardianPieces(look), GUARDIAN_DYE[cls], guardianFallback(cls)).catch(() => null);
     gear3d[cls].then(async st => {
       if (!st || !box.isConnected) return;
@@ -1507,10 +1510,10 @@
         }
       } catch { B.poseArt = null; }
     }
-    // ?art=live: the guardian in 3D, assembled from the equipped armour pieces (art/armor3d/); a whole-outfit model
+    // 3D mode: the guardian in 3D, assembled from the equipped armour pieces (art/armor3d/); a whole-outfit model
     // (art/models3d/guardian_<class>_<set>) is the fallback
     B.live3d = null;
-    if (new URLSearchParams(location.search).get('art') === 'live' && window.Enemy3D) {
+    if (LIVE3D()) {
       B.live3d = await Enemy3D.createGuardian(p.cls, guardianPieces(p.oi), GUARDIAN_DYE[p.cls], guardianFallback(p.cls)).catch(err => (console.warn(err), null));
       if (!B.live3d && p.oi.setHash) B.live3d = await Enemy3D.create(`guardian_${p.cls}_${p.oi.setHash}`).catch(() => null);
     }
@@ -1590,11 +1593,9 @@
     const ringFx = (x, y, color, r = 30, dur = 450) => B.fx.push({ type: 'ring', x, y, color, r, t: 0, dur });
     const lob = (x0, y0, x1, y1, color, dur = 420) => B.fx.push({ type: 'lob', x0, y0, x1, y1, color, t: 0, dur });
 
-    // ?art=hd → smooth illustrated enemies (art/enemies_hd, SD1.5 test set); ?art=3d → renders of the recoloured 3D models
-    // (art/enemies_3d, local only: made from extracted game assets, git-ignored); default → pixel sprites (art/enemies)
-    // ?art=live → the 3D models themselves, animated (battle/enemy3d.js; local only, falls back to enemies_3d → pixel art)
-    const ART_MODE = new URLSearchParams(location.search).get('art');
-    const LIVE_3D = ART_MODE === 'live' && window.Enemy3D;
+    // default (live) → the 3D models, animated (battle/enemy3d.js; falls back to the enemies_3d renders → pixel art)
+    // ?art=2d → pixel sprites (art/enemies); ?art=3d → renders of the 3D models; ?art=hd → illustrated test set
+    const LIVE_3D = LIVE3D();
     const ENEMY_ART_DIR = { hd: 'enemies_hd', '3d': 'enemies_3d', live: 'enemies_3d' }[ART_MODE] || 'enemies';
     const ENEMY_ART_V = 3;   // bump when sprites in art/enemies are regenerated
     const ART_CACHE = new Map();
@@ -1617,7 +1618,7 @@
           try { const s = await Sprites.pixelatedHologram(img(e.holo), 32); e.sprites = [s, s, s]; }
           catch { e.sprites = [0, 1, 2].map(gl => Sprites.enemySprite('servitor', 'fallen', e.weak, null, gl)); }
         } else {
-          // live 3D model (?art=live) → painted sprite (art/<dir>/<key>.png) → procedural art
+          // live 3D model (default) → painted sprite (art/<dir>/<key>.png) → procedural art
           const def = Content.enemyDef(e.key);
           const live = LIVE_3D && e.fac !== 'taken' ? await Enemy3D.create(e.key).then(s => s || (def.base && Enemy3D.create(def.base))).catch(() => null) : null;
           if (live) { e.live = live; e.sprites = [live.canvas, live.canvas, live.canvas]; return; }

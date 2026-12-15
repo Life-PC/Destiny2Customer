@@ -1,4 +1,4 @@
-/* Live 3D enemies for the battle screen (?art=live).
+/* Live 3D enemies and guardians (the default art mode; ?art=2d switches to pixel art).
  *
  * Each enemy gets its own 2D canvas that game.js draws like any painted sprite; every frame Enemy3D.update() poses the
  * enemy's glTF model (three.js AnimationMixer) and copies one shared WebGL render into that canvas. Game events drive
