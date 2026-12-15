@@ -848,6 +848,7 @@
   function outfitHero(o, cls, element) {
     const c = bigSprite(cls, element);
     if (o) outfitSprite(o, element).then(sp => { const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.imageSmoothingEnabled = false; g.drawImage(sp, 0, 0, c.width, c.height); });
+    hero3DFor(c, cls, o);
     return c;
   }
   function openGhostPicker() {
@@ -1290,20 +1291,23 @@
     $$('[data-slot]', body).forEach(b => b.onclick = () => (b.dataset.slot === 'ghost' ? openGhostPicker() : openPicker(cls, b.dataset.slot)));
     $$('[data-arm]', body).forEach(b => b.onclick = () => { const sl = b.dataset.arm; if (!items[sl] || sl === gearSel) openPicker(cls, sl); else { gearSel = sl; renderHub('gear'); } });
     $('.chg', body).onclick = () => openPicker(cls, gearSel || ARMOR_SLOTS.find(sl => !items[sl]) || 'head');
-    gearHero3D($('.G-char', body), cls, p.oi);
   }
-  // 3D mode: the GEAR screen shows the 3D guardian; one per class is kept, so changing a piece only swaps that piece
-  const gear3d = {};
-  function gearHero3D(box, cls, look) {
-    if (!LIVE3D()) return;
-    gear3d[cls] ||= Enemy3D.createGuardian(cls, guardianPieces(look), GUARDIAN_DYE[cls], guardianFallback(cls)).catch(() => null);
-    gear3d[cls].then(async st => {
-      if (!st || !box.isConnected) return;
+  // 3D mode: a hero sprite (HOME / JOBS / GEAR) is replaced by the 3D guardian once it is ready. One guardian per class
+  // is kept, so changing a piece only swaps that piece.
+  const hero3d = {};
+  function hero3DFor(sprite, cls, look) {
+    if (!LIVE3D() || !look) return;
+    hero3d[cls] ||= Enemy3D.createGuardian(cls, guardianPieces(look), GUARDIAN_DYE[cls], guardianFallback(cls)).catch(() => null);
+    hero3d[cls].then(async st => {
+      if (!st) return;
       await Enemy3D.setPieces(st, guardianPieces(look));
-      if (!box.isConnected) return;
-      box.textContent = ''; box.appendChild(st.canvas); st.canvas.className = 'G-3d';
+      if (!sprite.isConnected) return;
+      st.canvas.className = 'G-3d'; sprite.replaceWith(st.canvas);
+      st.looping ||= false;
+      if (st.looping) return;
+      st.looping = true;
       let t0 = performance.now();
-      const loop = t => { if (st.canvas.parentNode !== box || !box.isConnected) return; Enemy3D.updatePlayer(st, null, t - t0); t0 = t; requestAnimationFrame(loop); };
+      const loop = t => { if (!st.canvas.isConnected) { st.looping = false; return; } Enemy3D.updatePlayer(st, null, t - t0); t0 = t; requestAnimationFrame(loop); };
       requestAnimationFrame(loop);
     });
   }
