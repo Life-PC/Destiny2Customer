@@ -685,6 +685,12 @@
       const s = Sprites.guardianSprite(+c.dataset.cls, c.dataset.el);
       c.width = s.width; c.height = s.height;
       const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(s, 0, 0);
+      // 3D mode: a still of the class's 3D guardian (one live model per class, so cards get a snapshot)
+      guardian3D(+c.dataset.cls, lookOf(+c.dataset.cls)).then(st => {
+        if (!st || !c.isConnected) return;
+        c.width = st.canvas.width; c.height = st.canvas.height; c.classList.add('G-3d');
+        c.getContext('2d').drawImage(st.canvas, 0, 0);
+      });
     });
   }
   function bigSprite(cls, el) { return spriteCanvas(Sprites.guardianSprite(cls, el), 4, 'mh-hero'); }
@@ -1295,13 +1301,17 @@
   // 3D mode: a hero sprite (HOME / JOBS / GEAR) is replaced by the 3D guardian once it is ready. One guardian per class
   // is kept, so changing a piece only swaps that piece.
   const hero3d = {};
-  function hero3DFor(sprite, cls, look) {
-    if (!LIVE3D() || !look) return;
+  // the class's guardian, dressed in `look` (null when 3D is off or unavailable)
+  async function guardian3D(cls, look) {
+    if (!LIVE3D() || !look) return null;
     hero3d[cls] ||= Enemy3D.createGuardian(cls, guardianPieces(look), GUARDIAN_DYE[cls], guardianFallback(cls)).catch(() => null);
-    hero3d[cls].then(async st => {
-      if (!st) return;
-      await Enemy3D.setPieces(st, guardianPieces(look));
-      if (!sprite.isConnected) return;
+    const st = await hero3d[cls];
+    if (st) await Enemy3D.setPieces(st, guardianPieces(look));
+    return st;
+  }
+  function hero3DFor(sprite, cls, look) {
+    guardian3D(cls, look).then(st => {
+      if (!st || !sprite.isConnected) return;
       st.canvas.className = 'G-3d'; sprite.replaceWith(st.canvas);
       st.looping ||= false;
       if (st.looping) return;
