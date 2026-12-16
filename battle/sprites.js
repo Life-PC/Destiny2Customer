@@ -1,4 +1,4 @@
-/* D2 MOBIUS — pixel sprites
+/* RING OF LIGHT (光の環) — pixel sprites
  * - Guardians: small front sprites (menus) + back-view battle sprites (camera behind the player)
  * - Enemies: 32x32 front-view pixel maps per unit, faction palettes (referenced from Destiny art)
  * - Weapons: per weapon type, drawn in the guardian's hand

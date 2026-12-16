@@ -1,4 +1,4 @@
-/* D2 MOBIUS — game: data, save, hub screens, battle engine (Mobius FF style) */
+/* RING OF LIGHT (光の環) — game: data, save, hub screens, battle engine (Mobius FF style) */
 (function () {
   'use strict';
   const { DT_ELEMENT, ELEMENT_NAME, CLASS_NAME } = Content;
@@ -672,8 +672,8 @@
   function renderTitle() {
     app().innerHTML = `
       <div class="title-screen">
-        <div class="sub">DESTINY 2 × MOBIUS</div>
-        <h1>D2 MOBIUS</h1>
+        <div class="sub">UNOFFICIAL FAN GAME</div>
+        <h1>RING OF LIGHT</h1>
         <div class="sub">― 光の環 ―</div>
         <p class="muted" style="max-width:420px;line-height:1.7">ベックスが作り出した時間の環「メビウス」。<br>閉じ込められた光の記録を取り戻すため、ガーディアンは再生された戦場へ向かう。</p>
         <div>クラスを選んでください</div>
@@ -1115,13 +1115,13 @@
       <div class="hub top fixed">
         <div class="T-bg"><img src="${TOP_BG}" alt=""></div>
         <div class="T-moon"></div>
-        <div class="T-corner">DESTINY 2 × MOBIUS</div>
-        <div class="T-title"><span class="T-crest">${svgI('<circle cx="12" cy="12" r="4"/><path d="M12 2v6M12 16v6"/>')}</span><h1>D 2 &nbsp;M O B I U S</h1><div class="T-sub"><i></i><b>光 の 環</b><i></i></div></div>
+        <div class="T-corner">UNOFFICIAL FAN GAME</div>
+        <div class="T-title"><span class="T-crest">${svgI('<circle cx="12" cy="12" r="4"/><path d="M12 2v6M12 16v6"/>')}</span><h1>R I N G &nbsp;O F &nbsp;L I G H T</h1><div class="T-sub"><i></i><b>光 の 環</b><i></i></div></div>
         <div class="T-hero"></div>
         <button type="button" class="T-start"><i></i>TAP TO START<i></i></button>
         ${S ? `<button type="button" class="T-news"><div class="H-ptitle">NEWS</div><div class="T-nb">${act ? `<img src="${img(act.img)}" alt="">` : ''}<div><b>${esc(st.name)}</b><small>次のクエスト · 第1章 光の環</small></div></div></button>` : ''}
         <div class="T-ver">— v1.0</div>
-        <div class="T-legal">非公式ファンゲーム · Bungie とは無関係です · Destiny 2 および関連する名称・画像・モデルは Bungie, Inc. の著作物・商標です</div>
+        <div class="T-legal">非公式・非営利のファンゲーム · Bungie とは無関係です<br>© Bungie, Inc. All rights reserved. Destiny, the Destiny Logo, Bungie and the Bungie logo are among the trademarks of Bungie, Inc.</div>
       </div>`;
     const job = S ? activeJob() : null;
     $('.T-bg img').onerror = e => {   // no title art yet → activity image + CSS moon
@@ -1140,7 +1140,7 @@
     body.innerHTML = `
       <div class="T-bg">${act ? `<img src="${img(act.img)}" alt="">` : ''}</div>
       <div class="T-moon sm"></div>
-      <div class="T-title sm"><h1>D 2 &nbsp;M O B I U S</h1><div class="T-sub"><i></i><b>光 の 環</b><i></i></div></div>
+      <div class="T-title sm"><h1>R I N G &nbsp;O F &nbsp;L I G H T</h1><div class="T-sub"><i></i><b>光 の 環</b><i></i></div></div>
       <div class="T-hero"></div>
       <button type="button" class="T-start H-go"><i></i>MODES<i></i></button>
       <button type="button" class="T-news"><div class="H-ptitle">NEXT QUEST</div><div class="T-nb">${act ? `<img src="${img(act.img)}" alt="">` : ''}<div><b>${esc(st.name)}</b><small>推奨Lv ${Math.round(st.lv * 3)} · ${esc((FACTION[Content.enemyDef(st.waves[st.waves.length - 1][0]).fac] || ['?'])[0])}</small></div></div></button>`;

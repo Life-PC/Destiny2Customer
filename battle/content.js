@@ -1,4 +1,4 @@
-/* D2 MOBIUS — game content: enemies, stages, story, armor set effects, job naming */
+/* RING OF LIGHT (光の環) — game content: enemies, stages, story, armor set effects, job naming */
 (function (root) {
   'use strict';
 

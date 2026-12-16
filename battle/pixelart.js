@@ -1,4 +1,4 @@
-/* D2 MOBIUS — pixel-art core (pure JS: works in the browser and in Node)
+/* RING OF LIGHT (光の環) — pixel-art core (pure JS: works in the browser and in Node)
  * - rasterize(): build a sprite from layered shapes (ellipse / rect / polygon / thick line) into
  *   material rows — smooth curves and tapers that are hard to hand-type as ASCII
  * - shadeRows(): material rows → RGBA with hue-shifted 5-tone ramps, top-left bevel light,
