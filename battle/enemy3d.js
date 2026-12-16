@@ -232,5 +232,139 @@
     if (st.canvas) draw(st);
   }
 
-  window.Enemy3D = { init, has: k => has(k), create, update, updatePlayer, createGuardian, setPieces };
+  /* ---------- Original weapons (procedural) ----------
+   * Every weapon is built here from simple parts (boxes / cylinders) in this game's own style: a shape family per
+   * weapon type (item subtype), varied per weapon by a seed (its item hash): lengths, sight, muzzle, magazine, fins,
+   * body palette. Accent and glow strips take the element colour; exotics get gold trim and brighter glow.
+   * Nothing comes from the game's weapon models. Built in the space of the hand's grip bone (19AB4BEF): barrel +X,
+   * up +Y, hand at about x = 0.17, rotated like the rig's stand-in rifle (which is hidden). */
+  const GRIP_BONE = '19AB4BEF';
+  const BODY_PALETTES = [
+    ['#2b2f36', '#5b6270', '#a9b0bb'], ['#3a3328', '#7a6a52', '#cfc3a6'], ['#1f2a2e', '#466069', '#9fc0c8'],
+    ['#2e2433', '#5e4a6a', '#c3b2cf'], ['#e4e6ea', '#8d939c', '#3a3f47'], ['#263022', '#55684a', '#b6c7a6'],
+    ['#3b2422', '#7a4a42', '#d8b0a6'], ['#14161a', '#3a3e46', '#c9a45a'],
+  ];
+  function rng(seed) {
+    let s = (Number(seed) >>> 0) || 1;
+    return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+  }
+  const FAMILY = {   // item subtype → shape family
+    6: 'rifle', 13: 'rifle', 14: 'rifle', 8: 'heavy', 24: 'smg', 17: 'pistol', 9: 'pistol', 7: 'shotgun',
+    12: 'sniper', 22: 'linear', 11: 'fusion', 25: 'trace', 10: 'launcher', 23: 'gl', 18: 'sword', 33: 'glaive', 31: 'bow',
+  };
+  function buildWeapon(spec) {
+    const r = rng(spec.seed), pick = a => a[Math.floor(r() * a.length)], between = (a, b) => a + (b - a) * r();
+    const fam = FAMILY[spec.is] || 'rifle';
+    const pal = pick(BODY_PALETTES), ex = spec.tier >= 6;
+    const acc = new T.Color(spec.color || '#d8c48a');
+    const mat = {
+      body: new T.MeshStandardMaterial({ color: pal[0], metalness: 0.55, roughness: 0.45 }),
+      plate: new T.MeshStandardMaterial({ color: pal[1], metalness: 0.4, roughness: 0.5 }),
+      trim: new T.MeshStandardMaterial({ color: ex ? '#d9b04a' : pal[2], metalness: ex ? 0.9 : 0.3, roughness: ex ? 0.25 : 0.55 }),
+      glow: new T.MeshStandardMaterial({ color: acc, emissive: acc, emissiveIntensity: ex ? 2.2 : 1.2, roughness: 0.3 }),
+    };
+    const g = new T.Group();
+    const box = (m, w, h, d, x, y, z = 0, rz = 0) => { const o = new T.Mesh(new T.BoxGeometry(w, h, d), mat[m]); o.position.set(x, y, z); o.rotation.z = rz; g.add(o); return o; };
+    const cyl = (m, rad, len, x, y, z = 0, seg = 10) => { const o = new T.Mesh(new T.CylinderGeometry(rad, rad, len, seg), mat[m]); o.rotation.z = Math.PI / 2; o.position.set(x + len / 2, y, z); g.add(o); return o; };
+    const grip = (x = 0.17, ang = 0.25) => box('body', 0.035, 0.11, 0.03, x, -0.035, 0, ang);
+    const sight = (x, y) => {
+      const k = pick(['dot', 'scope', 'rail', 'holo']);
+      if (k === 'scope') { cyl('body', 0.022, between(0.12, 0.2), x, y + 0.035); cyl('glow', 0.016, 0.006, x - 0.004, y + 0.035); }
+      else if (k === 'holo') { box('trim', 0.05, 0.04, 0.006, x + 0.03, y + 0.035, 0.012); box('trim', 0.05, 0.04, 0.006, x + 0.03, y + 0.035, -0.012); box('glow', 0.003, 0.01, 0.01, x + 0.03, y + 0.04); }
+      else if (k === 'rail') box('trim', between(0.12, 0.22), 0.012, 0.022, x + 0.06, y + 0.012);
+      else { box('body', 0.04, 0.03, 0.03, x + 0.02, y + 0.025); box('glow', 0.004, 0.012, 0.012, x + 0.002, y + 0.03); }
+    };
+    const strip = (x0, len, y, z = 0.026) => { box('glow', len, 0.008, 0.004, x0 + len / 2, y, z); box('glow', len, 0.008, 0.004, x0 + len / 2, y, -z); };
+    const muzzle = (x, y, rad) => { const k = pick(['brake', 'flare', 'plain', 'suppressor']);
+      if (k === 'suppressor') cyl('body', rad * 1.5, 0.1, x, y); else if (k === 'brake') { cyl('trim', rad * 1.6, 0.03, x, y); cyl('body', rad * 1.3, 0.03, x + 0.035, y); }
+      else if (k === 'flare') cyl('trim', rad * 1.4, 0.025, x, y); };
+    if (fam === 'rifle' || fam === 'smg' || fam === 'heavy' || fam === 'shotgun' || fam === 'trace') {
+      const L = { rifle: between(0.32, 0.42), smg: between(0.2, 0.26), heavy: between(0.42, 0.5), shotgun: between(0.34, 0.4), trace: between(0.34, 0.4) }[fam];
+      const H = fam === 'heavy' ? 0.11 : fam === 'smg' ? 0.075 : 0.085;
+      box('body', L, H, 0.05, 0.1 + L / 2 - 0.06, 0.1);                               // receiver
+      box('plate', L * between(0.4, 0.7), H * 0.5, 0.056, 0.1 + L * 0.35, 0.11);      // side plate
+      const bl = fam === 'shotgun' ? between(0.22, 0.3) : fam === 'smg' ? between(0.1, 0.16) : between(0.18, 0.3);
+      const bx = 0.04 + L, rad = fam === 'shotgun' ? 0.02 : fam === 'heavy' ? 0.018 : 0.012;
+      cyl('body', rad, bl, bx, 0.1);
+      if (fam === 'shotgun' && r() < 0.6) cyl('body', rad, bl, bx, 0.135);           // double barrel
+      if (fam === 'trace') { cyl('glow', 0.008, bl * 0.9, bx, 0.1, 0.02); box('plate', bl, 0.05, 0.06, bx + bl / 2, 0.1); }
+      else box('plate', bl * between(0.5, 0.9), 0.035, 0.045, bx + bl * 0.4, 0.085);  // handguard
+      muzzle(bx + bl, 0.1, rad);
+      if (fam !== 'smg' || r() < 0.5) { const sl = between(0.12, 0.2); box('plate', sl, 0.06, 0.035, -sl / 2 + 0.05, 0.08, 0, between(-0.12, 0.05)); }   // stock
+      const mag = pick(['straight', 'curved', 'drum', 'side']);
+      if (fam !== 'trace' && fam !== 'shotgun') {
+        if (mag === 'drum') cyl('plate', 0.04, 0.05, 0.2, 0.03).rotation.set(Math.PI / 2, 0, 0);
+        else if (mag === 'side') box('plate', 0.06, 0.03, 0.08, 0.24, 0.11, 0.05);
+        else box('plate', 0.04, fam === 'heavy' ? 0.07 : 0.1, 0.03, 0.24, 0.03, 0, mag === 'curved' ? 0.3 : 0.05);
+      }
+      grip(); sight(0.14, 0.1 + H / 2); strip(0.14, L * 0.5, 0.1 + H * 0.15);
+    } else if (fam === 'pistol') {
+      const L = spec.is === 9 ? between(0.2, 0.26) : between(0.15, 0.19);
+      box('body', L, 0.06, 0.04, 0.15 + L / 2 - 0.04, 0.09);
+      if (spec.is === 9) { cyl('plate', 0.03, 0.05, 0.14, 0.085).rotation.set(0, 0, Math.PI / 2); }   // cylinder
+      cyl('body', 0.011, between(0.05, 0.1), 0.11 + L, 0.1);
+      grip(0.17, 0.35); strip(0.14, L * 0.6, 0.105, 0.021); box('trim', L * 0.5, 0.01, 0.042, 0.2, 0.123);
+    } else if (fam === 'sniper' || fam === 'linear' || fam === 'fusion') {
+      const L = fam === 'fusion' ? between(0.32, 0.4) : between(0.44, 0.52);
+      box('body', L, 0.08, 0.05, 0.1 + L / 2 - 0.06, 0.1);
+      box('plate', L * 0.6, 0.04, 0.056, 0.1 + L * 0.3, 0.12);
+      const bl = fam === 'fusion' ? 0.1 : between(0.25, 0.35), bx = 0.04 + L;
+      if (fam === 'sniper') { cyl('body', 0.012, bl, bx, 0.1); muzzle(bx + bl, 0.1, 0.012); }
+      else for (let i = 0; i < (fam === 'linear' ? 3 : 4); i++) {    // energy coils / prongs
+        const a = i / (fam === 'linear' ? 3 : 4) * Math.PI * 2;
+        cyl('trim', 0.008, bl, bx, 0.1 + Math.sin(a) * 0.025, Math.cos(a) * 0.025);
+      }
+      if (fam !== 'sniper') { cyl('glow', 0.018, 0.02, bx + bl * 0.5, 0.1); strip(0.1, L * 0.7, 0.1, 0.026); }
+      box('plate', 0.18, 0.06, 0.035, -0.04, 0.08, 0, -0.05); box('plate', 0.04, 0.08, 0.03, 0.26, 0.04, 0, 0.1);
+      grip(); if (fam !== 'fusion' || r() < 0.5) { cyl('body', 0.025, 0.2, 0.1, 0.17); cyl('glow', 0.018, 0.005, 0.098, 0.17); }
+    } else if (fam === 'launcher' || fam === 'gl') {
+      const L = fam === 'launcher' ? between(0.6, 0.72) : between(0.36, 0.44), rad = fam === 'launcher' ? 0.05 : 0.035;
+      cyl('body', rad, L, -0.12, 0.13, 0, 12);
+      cyl('trim', rad * 1.15, 0.03, -0.12 + L - 0.03, 0.13); cyl('trim', rad * 1.15, 0.03, -0.12, 0.13);
+      if (fam === 'gl') { const d = new T.Mesh(new T.CylinderGeometry(0.05, 0.05, 0.06, 6), mat.plate); d.rotation.z = Math.PI / 2; d.position.set(0.12, 0.1, 0); g.add(d); }
+      box('plate', L * 0.4, 0.03, rad * 1.6, 0.15, 0.13 + rad);
+      strip(-0.05, L * 0.6, 0.13, rad + 0.002);
+      grip(); box('body', 0.035, 0.09, 0.03, 0.32, -0.02); sight(0.05, 0.13 + rad);
+    } else if (fam === 'sword' || fam === 'glaive') {
+      const bl = fam === 'sword' ? between(0.55, 0.75) : between(0.4, 0.55);
+      if (fam === 'glaive') cyl('body', 0.014, 0.5, -0.3, 0.0);                   // shaft
+      box('trim', 0.03, 0.12, 0.06, 0.24, 0.0);                                   // guard
+      const shape = new T.Shape(), w = between(0.035, 0.06), tip = pick([0.08, 0.14, 0.2]);
+      shape.moveTo(0, -w); shape.lineTo(bl - tip, -w * between(0.6, 1)); shape.lineTo(bl, 0); shape.lineTo(bl - tip * 0.6, w); shape.lineTo(0, w * 0.8);
+      const blade = new T.Mesh(new T.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 1 }), mat.plate);
+      blade.position.set(0.25, 0, -0.008); g.add(blade);
+      const edge = new T.Mesh(new T.BoxGeometry(bl * 0.8, 0.008, 0.022), mat.glow); edge.position.set(0.25 + bl * 0.42, 0.0, 0); g.add(edge);
+      cyl('body', 0.018, 0.12, 0.1, 0.0); cyl('trim', 0.022, 0.02, 0.08, 0.0);     // hilt + pommel
+    } else if (fam === 'bow') {
+      cyl('body', 0.016, 0.12, 0.11, 0.0).rotation.set(0, 0, 0);                  // riser (vertical)
+      const limbLen = between(0.32, 0.4), curve = between(0.05, 0.1);
+      for (const sgn of [1, -1]) {
+        const pts = [new T.Vector3(0.17, sgn * 0.06, 0), new T.Vector3(0.17 + curve, sgn * (0.06 + limbLen * 0.5), 0), new T.Vector3(0.17 - curve * 0.3, sgn * (0.06 + limbLen), 0)];
+        g.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts), 8, 0.012, 6), mat.plate));
+        const tipM = new T.Mesh(new T.SphereGeometry(0.016, 8, 6), mat.glow); tipM.position.copy(pts[2]); g.add(tipM);
+      }
+      const str = new T.Mesh(new T.CylinderGeometry(0.002, 0.002, (0.06 + limbLen) * 2, 4), mat.glow); str.position.set(0.17 - curve * 0.3, 0, 0); g.add(str);
+    }
+    if (ex) { const crest = new T.Mesh(new T.OctahedronGeometry(0.015), mat.trim); crest.position.set(0.2, 0.0, 0.04); g.add(crest); }
+    g.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+    return g;
+  }
+  // spec { is: item subtype, seed: item hash, color: element colour, tier: 5 legendary / 6 exotic } (null = default rifle)
+  function setWeapon(st, spec) {
+    if (!st?.model) return;
+    const key = spec ? `${spec.is}:${spec.seed}:${spec.color}:${spec.tier}` : 'default';
+    if (st.weaponKey === key) return;
+    st.weaponKey = key;
+    st.model.traverse(o => { if (o.isMesh && /^w_/.test(o.material?.name || '')) o.visible = false; });   // the rig's stand-in rifle
+    st.weapon?.removeFromParent();
+    const bone = st.bones?.[GRIP_BONE] || st.model.getObjectByName(GRIP_BONE);
+    if (!bone) return;
+    const w = buildWeapon(spec || { is: 6, seed: 7, color: '#d8c48a', tier: 5 });
+    w.quaternion.set(0.7071067690849304, 0, 0, 0.7071067690849304);   // same mounting as the stand-in rifle
+    bone.add(w);
+    st.weapon = w;
+    if (st.canvas) draw(st);
+  }
+
+  window.Enemy3D = { init, has: k => has(k), create, update, updatePlayer, createGuardian, setPieces, setWeapon };
 })();

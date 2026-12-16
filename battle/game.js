@@ -728,8 +728,11 @@
       // 3D mode: a still of the class's 3D guardian (one live model per class, so cards get a snapshot)
       guardian3D(+c.dataset.cls, lookOf(+c.dataset.cls)).then(st => {
         if (!st || !c.isConnected) return;
+        const job = c.dataset.job && jobById(c.dataset.job);
+        if (job) Enemy3D.setWeapon(st, weaponSpec(jobWeapon(job)));
         c.width = st.canvas.width; c.height = st.canvas.height; c.classList.add('G-3d');
         c.getContext('2d').drawImage(st.canvas, 0, 0);
+        if (job) Enemy3D.setWeapon(st, st.heroSpec);
       });
     });
   }
@@ -1220,7 +1223,7 @@
       <section class="J-list"><div class="H-ptitle big">${svgI(NAV[2][2])}JOB SELECT <small>${S.jobs.length} JOBS · ジョブを選んで装備</small></div>
         <div class="J-cards">${sorted.map(j => { const ee = jobElement(j); return `<button type="button" class="J-card ${j.id === view.id ? 'sel' : ''} ${j.id === S.activeJob ? 'act' : ''}${jobBg(ee)}" data-job="${j.id}" style="--c:${elColor(ee)}">
           <span class="J-el"${icAttr(ee)}><i></i>${ELEMENT_NAME[ee] || ''}</span><span class="stars r${j.r || 3}">${'★'.repeat(j.r || 3)}</span>
-          <canvas data-cls="${j.cl}" data-el="${ee}"></canvas>${jobWeapon(j) ? `<span class="J-wimg"><img src="${wpnShot(jobWeapon(j))}" alt="" loading="lazy"></span>` : ''}<b>${esc(j.name)}</b><small>${CLASS_NAME[j.cl]} · ${esc(Content.ROLES[jobRole(j)].n)} · Lv.${j.lv}</small>${j.id === S.activeJob ? '<em>EQUIPPED</em>' : ''}</button>`; }).join('')}</div></section>
+          <canvas data-cls="${j.cl}" data-el="${ee}" data-job="${j.id}"></canvas>${jobWeapon(j) ? `<span class="J-wimg"><img src="${wpnShot(jobWeapon(j))}" alt="" loading="lazy"></span>` : ''}<b>${esc(j.name)}</b><small>${CLASS_NAME[j.cl]} · ${esc(Content.ROLES[jobRole(j)].n)} · Lv.${j.lv}</small>${j.id === S.activeJob ? '<em>EQUIPPED</em>' : ''}</button>`; }).join('')}</div></section>
       <aside class="H-panel J-info" style="--c:${col}">
         <h2>${esc(view.name)}</h2><div class="J-sub">${CLASS_NAME[view.cl]} · ${esc(sub?.n || '')} · <b class="J-role">${esc(R.n)}</b></div>
         <div class="J-els">${elChips(ps.elements)}</div>
@@ -1235,7 +1238,7 @@
           <button type="button" class="H-btn sp">スキルパネル</button><button type="button" class="H-btn info">詳細</button></div>
       </aside>`;
     paintJobCanvases(body);
-    $('.J-art', body).appendChild(outfitHero(lookOf(view.cl), view.cl, e));
+    $('.J-art', body).appendChild(outfitHero({ ...lookOf(view.cl), wpn: jobWeapon(view) }, view.cl, e));
     $$('.J-card', body).forEach(c => c.onclick = () => { viewJobId = c.dataset.job; renderHub('jobs'); });
     $('.use', body)?.addEventListener('click', () => { S.activeJob = view.id; save(); renderHub('jobs'); });
     $('.sp', body).onclick = () => openSkillPanel(view);
@@ -1288,12 +1291,28 @@
   // 3D mode: a hero sprite (HOME / JOBS / GEAR) is replaced by the 3D guardian once it is ready. One guardian per class
   // is kept, so changing a piece only swaps that piece.
   const hero3d = {};
+  // the job weapon as an original 3D design: shape family by weapon type, varied by its hash, element colour
+  function weaponSpec(w) {
+    if (!w) return null;
+    const e = DT_ELEMENT[w.dt];
+    return { is: w.is, seed: w.h, color: e && e !== 'kin' ? elColor(e) : '#d8c48a', tier: w.tt };
+  }
+  // weapon shown on a class's hero: the active job's if it is that class, else that class's best job
+  function classWeapon(cls) {
+    if (!S) return null;
+    const j = activeJob()?.cl === cls ? activeJob() : [...S.jobs].filter(x => x.cl === cls).sort((a, b) => (b.r || 3) - (a.r || 3))[0];
+    return j ? jobWeapon(j) : null;
+  }
   // the class's guardian, dressed in `look` (null when 3D is off or unavailable)
   async function guardian3D(cls, look) {
     if (!LIVE3D() || !look) return null;
     hero3d[cls] ||= Enemy3D.createGuardian(cls, guardianPieces(look), GUARDIAN_DYE[cls], guardianFallback(cls)).catch(() => null);
     const st = await hero3d[cls];
-    if (st) await Enemy3D.setPieces(st, guardianPieces(look));
+    if (st) {
+      await Enemy3D.setPieces(st, guardianPieces(look));
+      st.heroSpec = weaponSpec(look.wpn !== undefined ? look.wpn : classWeapon(cls));
+      Enemy3D.setWeapon(st, st.heroSpec);
+    }
     return st;
   }
   function hero3DFor(sprite, cls, look, fallback) {
@@ -1521,6 +1540,7 @@
     if (LIVE3D()) {
       B.live3d = await Enemy3D.createGuardian(p.cls, guardianPieces(p.oi), GUARDIAN_DYE[p.cls], guardianFallback(p.cls)).catch(err => (console.warn(err), null));
       if (!B.live3d && p.oi.setHash) B.live3d = await Enemy3D.create(`guardian_${p.cls}_${p.oi.setHash}`).catch(() => null);
+      if (B.live3d) Enemy3D.setWeapon(B.live3d, weaponSpec(p.wpn));   // the signature weapon (original 3D design)
     }
     B.guardian = Sprites.guardianRig(p.cls, vis, B.slotPal); // part-based rig (animated)
     const gc = p.ghost ? await Sprites.iconColor(img(p.ghost.i)) : null;
