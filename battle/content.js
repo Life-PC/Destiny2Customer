@@ -216,6 +216,87 @@
     },
   };
 
+  /* ---------- Stats (jobs + armor): six, as in the job-card design ---------- */
+  const STATS = [
+    { k: 'hp', n: 'HP', max: 3000 }, { k: 'atk', n: '攻撃', max: 400 }, { k: 'brk', n: 'ブレイク力', max: 300 },
+    { k: 'guard', n: 'ガード', max: 85, pct: true }, { k: 'crit', n: 'クリティカル率', max: 60, pct: true }, { k: 'spd', n: '素早さ', max: 250 },
+  ];
+  const GUARD_CAP = 85;        // % damage cut at most
+  const CRIT_MULT = 1.5;
+
+  /* ---------- Job roles (decided by the job's super) ----------
+   * Titan: tank or attacker / Hunter: breaker or attacker / Warlock: magic attacker or support.
+   * Base stats at Lv.1 ★3 (HP / attack grow with level and rarity); the passive is the role's battle trait. */
+  const ROLES = {
+    tank:    { n: 'ディフェンダー', d: '被ダメージでスーパー獲得2倍', base: { hp: 1200, atk: 90, brk: 150, guard: 70, crit: 10, spd: 90 } },
+    tAttack: { n: 'アタッカー', d: 'クリティカルダメージ×1.8', base: { hp: 1000, atk: 140, brk: 110, guard: 45, crit: 15, spd: 100 } },
+    hAttack: { n: 'アタッカー', d: 'クリティカルダメージ×1.8', base: { hp: 700, atk: 160, brk: 80, guard: 30, crit: 35, spd: 120 } },
+    breaker: { n: 'ブレイカー', d: '赤ゲージへの通常攻撃のブレイク力×1.5', base: { hp: 750, atk: 120, brk: 150, guard: 30, crit: 20, spd: 120 } },
+    magic:   { n: 'マジックアタッカー', d: 'アビリティ与ダメージ×1.3', base: { hp: 850, atk: 150, brk: 110, guard: 40, crit: 15, spd: 100 } },
+    support: { n: 'サポーター', d: '回復量+30%・アビリティ命中で3ターン持続ブレイク(30)', base: { hp: 950, atk: 110, brk: 110, guard: 50, crit: 15, spd: 100 } },
+  };
+  const ROLE_BY_SUPER = [
+    [0, /センティネルシールド|ドーン・ウォード|氷河の揺れ/, 'tank'], [0, /./, 'tAttack'],
+    [1, /シャドウショット|沈黙と悲鳴|アークポール|シルクストライク/, 'breaker'], [1, /./, 'hAttack'],
+    [2, /輝く泉|炎のさえずり|冬の怒り/, 'support'], [2, /./, 'magic'],
+  ];
+  const roleFor = (cls, superName) => ROLE_BY_SUPER.find(([c, re]) => c === cls && re.test(superName || ''))[2];
+  // the 3 elements a job can use: light jobs → the 3 light elements, darkness jobs → stasis / strand / prism
+  const jobElements = el => (['stasis', 'strand'].includes(el) ? ['stasis', 'strand', 'prism'] : ['solar', 'arc', 'void']);
+  const AFFINITY = 1.2;        // ability of the job's own element (and class): attack and break ×1.2
+
+  /* ---------- Signature weapon effects ----------
+   * Every job's weapon gets one effect, read from its perk descriptions (game.js weaponFx); hand-picked weapons are
+   * fixed by name, and weapons no rule matches get one by weapon type. */
+  const WEAPON_FX = {
+    rampage: { n: '撃破すると次のターン与ダメージ×1.2' },
+    killheal: { n: '撃破するとHPを最大値の8%回復' },
+    reload: { n: '撃破すると30%の確率でもう一度行動' },
+    precision: { n: '通常攻撃のクリティカル率+15%' },
+    opener: { n: 'HPが満タンの敵への通常攻撃 与ダメージ×1.5' },
+    abilityup: { n: '通常攻撃の後、次のアビリティ与ダメージ×1.3' },
+    superup: { n: '通常攻撃のスーパー獲得量×2' },
+    stagger: { n: '通常攻撃のブレイク力×1.5' },
+    chain: { n: '同じ敵に通常攻撃を続けるたび与ダメージ+10%(最大+50%)' },
+    splash: { n: '通常攻撃で他の敵にも30%のダメージ' },
+  };
+  // perk description → effect (first matching rule wins; kill effects first)
+  const WEAPON_FX_RULES = [
+    ['rampage', /倒すと.{0,30}(ダメージ|威力).{0,6}(増加|上昇)|倒すたび.{0,20}ダメージ/],
+    ['killheal', /倒すと.{0,30}(体力|回復|ヘルス)/],
+    ['reload', /倒すと.{0,30}(リロード|装填|マガジン)/],
+    ['chain', /(連続|命中するたび|当てるたび|ヒットするたび)/],
+    ['precision', /(精密|クリティカル|弱点)/],
+    ['opener', /(最初の|フル|満タン|1発目|最初に)/],
+    ['stagger', /(よろめ|怯|衝撃|ひるま)/],
+    ['superup', /スーパー/],
+    ['abilityup', /(アビリティ|グレネード|近接)/],
+  ];
+  const WEAPON_FX_BY_NAME = { 'ハックルベリー': 'rampage' };
+  // by weapon item subtype when no perk matches
+  const WEAPON_FX_BY_TYPE = { 10: 'splash', 23: 'splash', 7: 'stagger', 18: 'stagger', 33: 'stagger', 12: 'precision', 22: 'precision', 31: 'precision', 14: 'precision', 9: 'precision' };
+  // small base-stat tweaks by the weapon type (item subtype); attack in %
+  const WEAPON_STAT = {
+    6: { spd: 10 }, 7: { brk: 20, atk: 5, spd: -10 }, 8: { atk: 5, brk: 10 }, 9: { crit: 5 }, 10: { atk: 10, brk: 20, spd: -15 },
+    11: { brk: 15 }, 12: { crit: 8, spd: -10 }, 13: { crit: 3, spd: 5 }, 14: { crit: 5 }, 17: { spd: 15 },
+    18: { brk: 25, atk: 5, spd: -5 }, 22: { crit: 6, atk: 5, spd: -15 }, 23: { brk: 20, atk: 5, spd: -10 }, 24: { spd: 15, crit: 2 },
+    25: { spd: 10, brk: 5 }, 31: { crit: 6, spd: -5 }, 33: { brk: 20, guard: 3 },
+  };
+
+  /* ---------- Armor series traits ----------
+   * A series' pieces raise its trait's stats (main + half of a sub stat), more with each duplicate pulled (limit
+   * break, ×1.25 per copy). HP and guard are fixed per series. Exotics / pieces without a series use their item hash. */
+  const SERIES_TRAITS = [
+    { id: 'break', n: 'ブレイク特化', main: 'brk', sub: 'atk' },
+    { id: 'swift', n: '俊敏', main: 'spd', sub: 'crit' },
+    { id: 'power', n: '剛力', main: 'atk', sub: 'brk' },
+    { id: 'precise', n: '精密', main: 'crit', sub: 'atk' },
+    { id: 'guard', n: '堅牢', main: 'guard', sub: 'hp' },
+    { id: 'vital', n: '活力', main: 'hp', sub: 'guard' },
+  ];
+  const TRAIT_VALUE = { brk: 8, spd: 6, atk: 8, crit: 2, guard: 2, hp: 60 };   // main stat per legendary piece
+  const seriesTrait = hash => SERIES_TRAITS[Math.floor(Number(hash) / 3) % SERIES_TRAITS.length];
+
   /* ---------- Armor series effects (original) ----------
    * Every armor series (DestinyEquipableItemSetDefinition) gets a 4-piece effect and a smaller 2-piece bonus,
    * chosen deterministically from the set hash. Effects of two series stack (2 + 2 pieces, or 4 + an exotic). */
@@ -364,6 +445,7 @@
 
   root.Content = {
     DT_ELEMENT, ELEMENT_NAME, CLASS_NAME, ENEMIES, BOSSES, enemyDef, STAGES, PROLOGUE, STORY,
+    STATS, GUARD_CAP, CRIT_MULT, ROLES, roleFor, jobElements, AFFINITY, WEAPON_FX, WEAPON_FX_RULES, WEAPON_FX_BY_NAME, WEAPON_FX_BY_TYPE, WEAPON_STAT, SERIES_TRAITS, TRAIT_VALUE, seriesTrait,
     SET_EFFECTS, setEffectFor, SET_BONUS2, setBonus2For, suggestJobName, jobNameFor, GHOST_PERKS, ghostPerksFor, GUARD, OUTFIT_ART, outfitArt, SUPER_POSE, superPose,
   };
 })(window);

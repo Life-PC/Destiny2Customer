@@ -5,7 +5,7 @@
   const BUNGIE = 'https://www.bungie.net';
   const API_KEY = '175c13fb6427478d80c153c6c52ccb9d';
   const CLIENT_ID = '39538';
-  const SAVE_KEY = 'd2mobius_save_v1';
+  const SAVE_KEY = 'd2mobius_save_v2';   // v2: job = super + signature weapon, ability deck (v1 saves are not carried over)
 
   // Armor stats (2026 armor 3.0)
   const STAT = { hp: 392767087, melee: 4244567218, grenade: 1735777505, super: 144602215, cls: 1943323491, weapons: 2996146975 };
@@ -172,21 +172,131 @@
     for (const r of opts) { x -= RARITY[r].w; if (x <= 0) return r; }
     return opts[opts.length - 1];
   }
-  // Random job: class -> subclass -> one random option per ability kind (Mobius-style job card)
-  /* Job = random combination of SUBCLASS + MELEE + GRENADE + CLASS ABILITY + SUPER
-   * (Mobius-style job card). Abilities are picked from the rolled subclass, as in D2.
-   * Movement is the subclass default. The name is fixed per combination. */
+  /* Job card = CLASS + SUBCLASS (arc / solar / void / stasis / strand) + SUPER + SIGNATURE WEAPON, combined at
+   * random (Mobius-style job card, see the job-card design notes). The super decides the role (tank / attacker /
+   * breaker / magic / support), the role the base stats. The signature weapon is the only weapon: it is the normal
+   * attack and carries one effect read from its perks. ★5 jobs carry an exotic weapon, ★3-4 a legendary one.
+   * A job can use 3 elements (light jobs: solar / arc / void, darkness jobs: stasis / strand / prism). */
+  const jobSubclasses = cls => Data.subclasses.filter(s => s.cl === cls && !/^プリズム/.test(s.n));
+  const jobWeaponPool = tt => ['kin', 'ene', 'pow'].flatMap(sl => (Data.pool[sl] || []).filter(d => d.tt === tt && d.st));
   function rollJob(cls = rand(3), rarity = rollRarity()) {
-    const sub = pick(Data.subclasses.filter(s => s.cl === cls));
+    const sub = pick(jobSubclasses(cls));
     const ab = subclassAbilities(sub);
-    const any = k => (ab[k]?.length ? pick(ab[k]) : null);
-    const sup = any('sup'), cs = any('cls'), mel = any('mel'), gre = any('gre');
-    const j = { id: 'j' + (S.nextId++), cl: cls, sub: sub.h, r: rarity, lv: 1, xp: 0,
-      sup: sup?.h || 0, cls: cs?.h || 0, mel: mel?.h || 0, gre: gre?.h || 0, mov: ab.mov?.[0]?.h || 0 };
-    j.name = Content.jobNameFor(cls, subElement(sub), sub, [sup, cs, mel, gre]);
+    const sup = ab.sup?.length ? pick(ab.sup) : null;
+    const w = pick(jobWeaponPool(rarity >= 5 ? 6 : 5));
+    const j = { id: 'j' + (S.nextId++), cl: cls, sub: sub.h, r: rarity, lv: 1, xp: 0, sup: sup?.h || 0, wpn: w?.h || 0, deck: {} };
+    j.name = Content.jobNameFor(cls, subElement(sub), sub, [sup, w]);
     return j;
   }
-  const jobKey = j => [j.cl, j.sub, j.sup, j.cls, j.mel, j.gre].join(':');
+  const jobKey = j => [j.cl, j.sub, j.sup, j.wpn].join(':');
+  const jobElement = job => subElement(Data.byHash.get(job.sub));
+  const jobElements = job => Content.jobElements(jobElement(job));
+  const jobRole = job => Content.roleFor(job.cl, Data.plugs.get(job.sup)?.n);
+  const jobWeapon = job => Data.byHash.get(job.wpn) || null;
+  // the signature weapon's effect: hand-picked by name → first perk description a rule matches → weapon type
+  const wfxCache = new Map();
+  function weaponFx(def) {
+    if (!def) return { id: 'chain', perk: '', n: Content.WEAPON_FX.chain.n };
+    if (wfxCache.has(def.h)) return wfxCache.get(def.h);
+    let id = Content.WEAPON_FX_BY_NAME[def.n], perk = null;
+    if (!id) {
+      outer: for (const c of def.sc || []) {
+        if (c.h !== 4241085061 && c.h !== INTRINSIC_CAT) continue;
+        for (const i of c.i) {
+          const se = def.sk?.[i] || {};
+          const hs = Data.plugSets.get(se.ps) || Data.plugSets.get(se.rp) || se.r || (se.s ? [se.s] : []);
+          for (const h of hs.slice(0, 8)) {
+            const pl = Data.plugs.get(h);
+            if (!pl || (pl.t !== '特性' && pl.t !== '内在効果')) continue;
+            const rule = Content.WEAPON_FX_RULES.find(([, re]) => re.test(pl.d || ''));
+            if (rule) { id = rule[0]; perk = pl; break outer; }
+          }
+        }
+      }
+    }
+    id ||= Content.WEAPON_FX_BY_TYPE[def.is] || 'chain';
+    const fx = { id, perk: perk?.n || '', n: Content.WEAPON_FX[id].n };
+    wfxCache.set(def.h, fx);
+    return fx;
+  }
+  // job base stats: the role's stats, HP / attack / break growing with level and rarity, tweaked by the weapon type
+  function jobBaseStats(job) {
+    const base = Content.ROLES[jobRole(job)].base, m = RARITY[job.r || 3].mult, lv = job.lv || 1;
+    const grow = (1 + (lv - 1) * 0.04) * m;
+    const s = { hp: base.hp * grow, atk: base.atk * grow, brk: base.brk + (lv - 1) * 2, guard: base.guard, crit: base.crit, spd: base.spd };
+    const ws = Content.WEAPON_STAT[jobWeapon(job)?.is] || {};
+    for (const k in ws) s[k] += k === 'atk' ? s.atk * ws[k] / 100 : ws[k];
+    for (const k in s) s[k] = Math.round(s[k]);
+    return s;
+  }
+
+  /* ===================== abilities (gacha) =====================
+   * Deck (Mobius-style) = job card + 4 cards: grenade / melee / class ability / ghost (the free slot), kept per job
+   * (job.deck = { gre, mel, cls, ghost }). Ability cards are owned (S.abils: { id, k, h, r, lb }); a card only fits
+   * jobs of its class(es) and of one of its elements. Same element as the job → affinity (attack / break ×1.2). */
+  const AB_KINDS = { gre: 'グレネード', mel: '近接', cls: 'クラスアビリティ' };
+  const DECK_KINDS = ['gre', 'mel', 'cls', 'ghost'];
+  const DECK_NAME = { ...AB_KINDS, ghost: 'ゴースト' };
+  let abPool = null;
+  function abilityPool() {
+    if (abPool) return abPool;
+    const by = new Map();
+    for (const sub of Data.subclasses) {
+      const ab = subclassAbilities(sub), sel = subElement(sub);
+      for (const k of Object.keys(AB_KINDS)) for (const pl of ab[k] || []) {
+        const e = by.get(pl.h) || { k, h: pl.h, cls: new Set(), els: new Set() };
+        e.cls.add(sub.cl); e.els.add(plugElement(pl, sel)); by.set(pl.h, e);
+      }
+    }
+    return (abPool = [...by.values()]);
+  }
+  const abInfo = h => abilityPool().find(a => a.h === h);
+  // the element an ability card takes in a job (the job's own element when it has it), or null if it doesn't fit
+  function abElementFor(ab, job) {
+    const info = abInfo(ab.h);
+    if (!info || !info.cls.has(job.cl)) return null;
+    const je = jobElement(job);
+    if (info.els.has(je)) return je;
+    return jobElements(job).find(e => info.els.has(e)) || null;
+  }
+  const abFits = (ab, job) => !!abElementFor(ab, job);
+  const abMult = a => RARITY[a?.r || 3].mult * (1 + 0.05 * (a?.lb || 0));
+  function rollAbility(r = rollRarity(), job = null, k = null) {
+    const pool = abilityPool().filter(a => (!k || a.k === k) && (!job || abFits(a, job)));
+    const a = pick(pool);
+    return a ? { k: a.k, h: a.h, r } : null;
+  }
+  function grantAbility(a) {
+    S.abils ||= [];
+    const own = S.abils.find(x => x.h === a.h);
+    if (own) { own.r = Math.max(own.r, a.r); own.lb = Math.min(MAX_LB, (own.lb || 0) + 1); return { ab: own, dup: true }; }
+    const ab = { id: 'a' + (S.nextId++), k: a.k, h: a.h, r: a.r, lb: 0 };
+    S.abils.push(ab);
+    return { ab, dup: false };
+  }
+  const abById = id => (S.abils || []).find(a => a.id === id);
+  // ability as an item-like card (itemCard / openCardDetail): ★ from the rolled rarity
+  function abDef(ab, job = null) {
+    const pl = Data.plugs.get(ab.h) || {}, info = abInfo(ab.h);
+    const el = job ? abElementFor(ab, job) : [...(info?.els || [])][0];
+    return { h: ab.h, n: pl.n || '?', i: pl.i, tt: ab.r + 1, d: pl.d, t: AB_KINDS[ab.k], ab, el, els: [...(info?.els || [])], cls: [...(info?.cls || [])] };
+  }
+  const abResult = r => ({ def: abDef(r.ab), inv: r.ab, dup: r.dup });
+  // fills empty / unfitting deck slots of a job: best owned card that fits, else a free ★3 card
+  function ensureDeck(job) {
+    job.deck ||= {};
+    for (const k of Object.keys(AB_KINDS)) {
+      const cur = abById(job.deck[k]);
+      if (cur && cur.k === k && abFits(cur, job)) continue;
+      const own = (S.abils || []).filter(a => a.k === k && abFits(a, job)).sort((a, b) => b.r - a.r || (b.lb || 0) - (a.lb || 0))[0];
+      const r = own ? null : rollAbility(3, job, k);
+      job.deck[k] = own ? own.id : r ? grantAbility(r).ab.id : null;
+    }
+    if (!invById(job.deck.ghost)) {
+      const gh = S.inv.filter(x => Data.ghostByHash.has(x.h)).sort((a, b) => Data.ghostByHash.get(b.h).tt - Data.ghostByHash.get(a.h).tt)[0];
+      job.deck.ghost = gh?.id || null;
+    }
+  }
   // Adds a pulled job; a duplicate combination turns into EXP for the existing job
   function grantJob(j) {
     const dup = S.jobs.find(x => jobKey(x) === jobKey(j));
@@ -222,40 +332,24 @@
     for (const [t, w] of Object.entries(weights)) { x -= w; if (x <= 0) return +t; }
     return +Object.keys(weights).pop();
   }
-  // Gacha rates: ★2 45% / ★3 35% / ★4 17% / ★5 3%; minTier (10th pull) re-weights to ★3+
-  const GACHA_TIERS = { 3: 45, 4: 35, 5: 17, 6: 3 };
-  function rollGearItem(kind, forceExotic, minTier = 0) {
-    if (kind === 'ghost') {
-      const ex = forceExotic || Math.random() < 0.15;
-      const pool = Data.ghosts.filter(gh => gh.tt === (ex ? 6 : 5));
-      return pick(pool.length ? pool : Data.ghosts);
-    }
-    const w = Object.fromEntries(Object.entries(GACHA_TIERS).filter(([t]) => +t >= minTier));
-    const tt = forceExotic ? 6 : weightedTier(w);
-    const slot = pick(kind === 'weapon' ? ['kin', 'ene', 'pow'] : ARMOR_SLOTS);
-    let pool = (Data.pool[slot] || []).filter(it => it.tt === tt);
-    if (!pool.length) pool = (Data.pool[slot] || []).filter(it => it.tt >= 3);
-    return pick(pool);
-  }
-  // Stage drop rarity rises with the stage level (no legendaries in the opening stages)
+  const rollGhost = ex => { const pool = Data.ghosts.filter(gh => gh.tt === (ex ? 6 : 5)); return pick(pool.length ? pool : Data.ghosts); };
+  // Stage drop rarity rises with the stage level (no ★5 in the opening stages)
   function dropTable(st) {
     if (st.drop?.pool === 'exotic') return { w: { 6: 1 }, label: '★5' };
     const lv = st.lv;
-    if (lv <= 1.5) return { w: { 3: 70, 4: 30 }, label: '★2〜★3' };
-    if (lv <= 2.5) return { w: { 3: 40, 4: 50, 5: 10 }, label: '★2〜★4' };
-    if (lv <= 4) return { w: { 4: 60, 5: 35, 6: 5 }, label: '★3〜★5' };
-    return { w: { 4: 30, 5: 60, 6: 10 }, label: '★3〜★5' };
+    if (lv <= 1.5) return { w: { 4: 100 }, label: '★3' };
+    if (lv <= 2.5) return { w: { 4: 70, 5: 30 }, label: '★3〜★4' };
+    if (lv <= 4) return { w: { 4: 40, 5: 50, 6: 10 }, label: '★3〜★5' };
+    return { w: { 4: 20, 5: 60, 6: 20 }, label: '★3〜★5' };
   }
-  function rollDropItem(st) {
-    const kind = st.drop.pool === 'exotic' ? (Math.random() < 0.5 ? 'weapon' : 'armor') : st.drop.pool;
-    if (kind === 'armor') {   // armor drops are pieces for the current class; their tier rises with the stage
-      const a = rollArmorPiece(activeJob().cl, st.drop.pool === 'exotic' ? 6 : weightedTier(dropTable(st).w));
-      return a ? { armor: a } : null;
-    }
-    const tt = weightedTier(dropTable(st).w);
-    const slot = pick(kind === 'weapon' ? ['kin', 'ene', 'pow'] : ARMOR_SLOTS);
-    const pool = (Data.pool[slot] || []).filter(it => it.tt === tt);
-    return pick(pool.length ? pool : (Data.pool[slot] || []));
+  // a stage drop: an armor piece for the current class, or an ability card / ghost that fits the current job
+  function rollDrop(st) {
+    const job = activeJob(), tt = weightedTier(dropTable(st).w);
+    const kind = st.drop.pool === 'exotic' ? pick(['armor', 'ability']) : st.drop.pool === 'armor' ? 'armor' : 'ability';
+    if (kind === 'armor') { const d = rollArmorPiece(job.cl, tt >= 6 ? 6 : 5); return d ? grantItem(d, 'drop') : null; }
+    if (Math.random() < 0.15) return grantItem(rollGhost(tt >= 6), 'drop');
+    const a = rollAbility(tt - 1, job);
+    return a ? abResult(grantAbility(a)) : null;
   }
 
   /* ===================== save ===================== */
@@ -263,32 +357,19 @@
   function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { console.warn(e); } }
   function loadSave() {
     try { S = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { S = null; }
-    if (!S || S.v !== 1) S = null;
+    if (!S || S.v !== 2) S = null;
   }
   function newSave(cls) {
-    S = { v: 1, glimmer: 1000, nextId: 1, inv: [], jobs: [], activeJob: null, loadout: { 0: {}, 1: {}, 2: {} }, cleared: {}, prologue: false, shards: {}, fav: {} };
+    S = { v: 2, glimmer: 1000, nextId: 1, inv: [], abils: [], jobs: [], activeJob: null, loadout: { 0: {}, 1: {}, 2: {} }, cleared: {}, prologue: false, shards: {}, fav: {} };
+    // starter: a ★3 job of the chosen class, a legendary ghost, one full legendary armor series per class
+    const starterGhost = rollGhost(false);
+    if (starterGhost) addItem(starterGhost, 'start');
+    for (const c of [0, 1, 2]) for (const d of starterArmorSet(c)) S.loadout[c][SLOT_OF_BUCKET[d.bk]] = addItem(d, 'start').id;
     const j = rollJob(cls, 3);
     S.jobs.push(j); S.activeJob = j.id;
-    // Starter weapons: primary-ammo kinetic + energy, any power weapon
-    // Starter weapons are low rarity (★1〜★2); better gear comes from quests and engrams
-    const starter = [
-      ['kin', it => it.tt <= 3 && it.am === 1],
-      ['ene', it => it.tt <= 3 && it.am === 1],
-      ['pow', it => it.tt <= 3],
-    ];
-    for (const [slot, f] of starter) {
-      const it = pick((Data.pool[slot] || []).filter(f)) || pick((Data.pool[slot] || []).filter(x => x.tt <= 4));
-      if (it) { const inv = addItem(it, 'start'); equipWeapon(slot, inv.id); }
-    }
-    // Starter armor: one full legendary armor series per class (jobs of any class can be pulled)
-    const starterGhost = pick(Data.ghosts.filter(gh => gh.tt === 5)) || Data.ghosts[0];
-    if (starterGhost) S.ghost = addItem(starterGhost, 'start').id;
-    ensureArmor();
+    ensureDeck(j);
     save();
   }
-  // Weapons are shared by all classes (as in Destiny 2); armor is per class
-  const isWeaponSlot = slot => slot === 'kin' || slot === 'ene' || slot === 'pow';
-  function equipWeapon(slot, id) { for (const c of [0, 1, 2]) { if (id) S.loadout[c][slot] = id; else delete S.loadout[c][slot]; } }
   // Starter armor: one ★1〜★2 piece per slot (armor series are legendary → a mid-game goal)
   function starterArmor(cls) {
     return ARMOR_SLOTS.map(slot => pick((Data.pool[slot] || []).filter(d => d.tt <= 3 && (d.cl === cls || d.cl === 3)))).filter(Boolean);
@@ -307,27 +388,17 @@
     }
     return candidates.length ? pick(candidates) : [];
   }
-  function rollArmorStats(tt) {
-    const [base, spread] = (TIER[tt] || TIER[4]).stat;
-    const total = base + rand(spread);
-    const keys = Object.values(STAT);
-    const w = keys.map(() => Math.random() ** 2 + 0.08);
-    const sum = w.reduce((a, b) => a + b, 0);
-    const st = {};
-    keys.forEach((k, i) => { st[k] = Math.min(30, Math.round(total * w[i] / sum)); });
-    return st;
-  }
   function addItem(def, src, extra = {}) {
     const inv = { id: 'i' + (S.nextId++), h: def.h, src, ...extra };
-    if (def.it === 2 && !inv.st) inv.st = rollArmorStats(def.tt);
     S.inv.push(inv);
     return inv;
   }
   const invById = id => S.inv.find(x => x.id === id);
   // Gacha / drop: a duplicate of an owned item limit-breaks it instead of adding a copy
   function grantItem(def, src) {
-    const own = S.inv.find(x => x.h === def.h && x.src !== 'd2' && (x.lb || 0) < MAX_LB);
-    if (own && (def.it === 2 || def.it === 3)) { own.lb = (own.lb || 0) + 1; return { def, inv: own, dup: true }; }
+    const max = def.it === 2 ? ARMOR_MAX_LB : MAX_LB;
+    const own = S.inv.find(x => x.h === def.h && x.src !== 'd2');
+    if (own) { own.lb = Math.min(max, (own.lb || 0) + 1); return { def, inv: own, dup: true }; }
     return { def, inv: addItem(def, src), dup: false };
   }
 
@@ -352,43 +423,22 @@
     const ex = Object.fromEntries(ARMOR_SLOTS.map(sl => [sl, (Data.pool[sl] || []).filter(d => d.tt === 6 && d.cl === cls)]));
     return (armorIdx[cls] = { leg, ex });
   }
-  // tt: rolled tier (6 = an exotic; otherwise a legendary series piece whose stats follow the tier)
+  // tt 6 = an exotic piece, otherwise a legendary series piece (random slot)
   function rollArmorPiece(cls, tt) {
     const P = armorPool(cls), sl = pick(ARMOR_SLOTS);
-    const def = pick(tt === 6 ? P.ex[sl] : P.leg[sl]) || pick(P.leg[sl]);
-    return def ? { def, st: rollArmorStats(Math.max(3, Math.min(6, tt))) } : null;
+    return pick(tt === 6 ? P.ex[sl] : P.leg[sl]) || pick(P.leg[sl]) || null;
   }
-  function grantArmor(r, src) {
-    const res = grantItem(r.def, src);
-    if (!res.dup) res.inv.st = r.st;
-    return res;
-  }
-  // The pieces an outfit (the one-card armor of older versions) stood for
-  function outfitPieces(o) {
-    const pieces = {};
-    for (const h of Data.sets[o.set]?.items || []) {
-      const d = Data.byHash.get(h);
-      if (d && d.it === 2 && (d.cl === o.cl || d.cl === 3)) { const sl = SLOT_OF_BUCKET[d.bk]; if (sl && !pieces[sl]) pieces[sl] = d; }
-    }
-    const ex = Data.byHash.get(o.ex);
-    if (ex) pieces[SLOT_OF_BUCKET[ex.bk]] = ex;
-    return pieces;
-  }
-  // Starter armor (one legendary series per class); saves from the outfit era get their outfits' pieces instead
-  function ensureArmor() {
-    if (S.armorV === 2) return;
-    for (const c of [0, 1, 2]) {
-      S.loadout[c] ||= {};
-      for (const o of (S.outfits || []).filter(o => o.cl === c)) {
-        for (const [sl, d] of Object.entries(outfitPieces(o))) {
-          const res = grantItem(d, 'outfit');
-          if (S.outfit?.[c] === o.id) S.loadout[c][sl] = res.inv.id;
-        }
-      }
-      if (!ARMOR_SLOTS.some(sl => invById(S.loadout[c][sl])))
-        for (const d of starterArmorSet(c)) S.loadout[c][SLOT_OF_BUCKET[d.bk]] = addItem(d, 'start').id;
-    }
-    delete S.outfits; delete S.outfit; S.armorV = 2;
+  /* Armor piece stats: HP and guard fixed per series, the series trait's stats (main + half a sub stat) growing with
+   * each duplicate pulled (+20% per limit break, up to 10). Exotics: ×1.5, trait from their own hash. */
+  const ARMOR_MAX_LB = 10;
+  function armorStats(def, inv) {
+    const key = Number(def.set || def.h), tr = Content.seriesTrait(key);
+    const ex = def.tt === 6 ? 1.5 : 1, g = 1 + 0.2 * (inv?.lb || 0);
+    const s = { hp: (40 + Math.floor(key / 4) % 4 * 20) * ex, atk: 0, brk: 0, guard: 1 + Math.floor(key / 32) % 2, crit: 0, spd: 0 };
+    s[tr.main] += Content.TRAIT_VALUE[tr.main] * ex * g;
+    s[tr.sub] += Content.TRAIT_VALUE[tr.sub] * 0.5 * ex * g;
+    for (const k in s) s[k] = Math.round(s[k] * 10) / 10;
+    return { s, trait: tr };
   }
   // What the guardian wears: the equipped pieces, its exotic and main series (for sprites, art and the 3D model)
   function lookOf(cls, items = equippedItems(cls)) {
@@ -417,15 +467,13 @@
     }
     return out;
   }
-  // armor stats of the equipped pieces (limit breaks +5% each), scaled to the old outfit range
+  const STAT_KEYS = Content.STATS.map(x => x.k);
+  const zeroStats = () => Object.fromEntries(STAT_KEYS.map(k => [k, 0]));
+  // stats of the equipped armor pieces
   function armorTotals(items) {
-    const t = Object.fromEntries(Object.keys(STAT).map(k => [k, 0]));
-    for (const s of ARMOR_SLOTS) {
-      const x = items[s];
-      if (!x) continue;
-      for (const k in STAT) t[k] += (x.inv.st?.[STAT[k]] || 0) * (1 + 0.05 * (x.inv.lb || 0));
-    }
-    for (const k in t) t[k] = Math.round(t[k] * 0.7);
+    const t = zeroStats();
+    for (const sl of ARMOR_SLOTS) { const x = items[sl]; if (x) { const { s } = armorStats(x.def, x.inv); for (const k in s) t[k] += s[k]; } }
+    for (const k in t) t[k] = Math.round(t[k]);
     return t;
   }
   // Armor series bonuses: 2 pieces of a series → its minor bonus, 4 pieces → its series effect as well
@@ -445,35 +493,44 @@
     }
     return v;
   }
-  function buildPlayer() {
-    const job = activeJob();
+  /* Player = job card (base stats, role, super, signature weapon) + deck (grenade / melee / class / ghost)
+   * + armor (stats, series effects) + skill panel. Six stats: HP / attack / break / guard% / crit% / speed. */
+  function buildPlayer(job = activeJob()) {
+    ensureDeck(job);
     const cls = job.cl;
     const items = equippedItems(cls);
-    const oi = lookOf(cls, items), stats = armorTotals(items);
+    const oi = lookOf(cls, items), arm = armorTotals(items);
     const sets = setBonuses(items), fxv = setFxValues(sets), fv = k => fxv[k] || 0;
-    const lv = job.lv || 1;
-    const sub = Data.byHash.get(job.sub);
-    const element = subElement(sub);
-    const ghostInv = invById(S.ghost);
+    const sub = Data.byHash.get(job.sub), element = subElement(sub), elements = jobElements(job);
+    const role = jobRole(job), R = Content.ROLES[role];
+    const ghostInv = invById(job.deck.ghost);
     const ghost = ghostInv ? Data.ghostByHash.get(ghostInv.h) : null;
     const gp = new Set(ghost ? Content.ghostPerksFor(ghost.h, ghost.tt).map(x => x.id) : []);
-    const pb = panelBonus(job);
-    const aw = 1 + pb.awaken / 100;
+    const pb = panelBonus(job), aw = 1 + pb.awaken / 100;
+    const base = jobBaseStats(job);
+    const st = {};
+    for (const k of STAT_KEYS) st[k] = base[k] + arm[k];
+    st.hp = Math.round((st.hp * (gp.has('hp') ? 1.08 : 1) + 100 * fv('hp') + pb.hp) * aw);
+    st.atk = Math.round((st.atk + pb.atk) * aw);
+    st.brk = Math.round((st.brk * (1 + 0.25 * fv('brk')) * (gp.has('brk') ? 1.1 : 1) + pb.brk) * aw);
+    st.guard = Math.min(Content.GUARD_CAP, st.guard);
+    st.crit = Math.min(100, st.crit + 10 * fv('crit') + (gp.has('crit') ? 5 : 0) + pb.crit);
+    const wpn = jobWeapon(job);
+    const deck = {};
+    for (const k of Object.keys(AB_KINDS)) {
+      const ab = abById(job.deck[k]);
+      if (ab) deck[k] = { ab, plug: Data.plugs.get(ab.h), el: abElementFor(ab, job), mult: abMult(ab) };
+    }
     const p = {
-      cls, job, items, oi, stats, sets, fxv, lv, sub, element, ghost, gp,
-      maxHp: Math.round(((1000 + stats.hp * 8 + lv * 30) * RARITY[job.r || 3].mult * (gp.has('hp') ? 1.08 : 1) + 100 * fv('hp') + pb.hp) * aw),
-      atk: Math.round(((100 + lv * 6) * RARITY[job.r || 3].mult + pb.atk) * aw),
-      elBoost: pb.el / 100,
-      dr: Math.min(0.3, stats.hp / 400) + 0.1 * fv('dr'),
-      crit: 0.08 + 0.1 * fv('crit') + (gp.has('crit') ? 0.05 : 0) + pb.crit / 100,
-      evade: job.mov ? 0.06 : 0,
-      superRate: (1 + stats.super / 100) * (gp.has('super') ? 1.15 : 1),
-      healMult: (1 + 0.3 * fv('heal')) * (gp.has('heal') ? 1.25 : 1),
-      brkMult: (1 + 0.25 * fv('brk')) * (gp.has('brk') ? 1.1 : 1) * (1 + pb.brk / 100),
+      cls, job, items, oi, stats: st, sets, fxv, lv: job.lv || 1, sub, element, elements, role, roleDef: R, ghost, gp, deck,
+      wpn, wfx: weaponFx(wpn), maxHp: st.hp, atk: st.atk, brk: st.brk / 100, guard: st.guard / 100, crit: st.crit / 100, spd: st.spd,
+      critMult: Content.CRIT_MULT * (role === 'tAttack' || role === 'hAttack' ? 1.2 : 1),
+      elBoost: pb.el / 100, dr: 0.1 * fv('dr'), evade: 0,
+      superRate: gp.has('super') ? 1.15 : 1,
+      healMult: (1 + 0.3 * fv('heal')) * (gp.has('heal') ? 1.25 : 1) * (role === 'support' ? 1.3 : 1),
       orbs: [], superG: 30 * fv('super'), buffs: {},
-      abil: {},
+      abil: { sup: Data.plugs.get(job.sup) || null, gre: deck.gre?.plug || null, mel: deck.mel?.plug || null, cls: deck.cls?.plug || null },
     };
-    for (const k of ABIL_KINDS) p.abil[k.k] = Data.plugs.get(job[k.k]) || null;
     p.hp = p.maxHp;
     return p;
   }
@@ -508,31 +565,20 @@
   function buildCards(p) {
     const C = {};
     const costEl = e => (e === 'prism' ? 'any' : e);
-    const { gre, mel, cls } = p.abil;
-    const kin = p.items.kin?.def;
-    C.kin = { id: 'kin', name: kin?.n || '素手', icon: kin?.i, cost: {}, kind: 'normal', el: DT_ELEMENT[kin?.dt] || 'kin', fire: weaponFire(kin) };
-    const ene = p.items.ene?.def;
-    if (ene) {
-      const e = DT_ELEMENT[ene.dt] || 'kin';
-      const special = ene.am === 2;
-      C.ene = { id: 'ene', name: ene.n, icon: ene.i, el: e, cost: { [e]: special ? 3 : 2 }, kind: 'atk', fire: weaponFire(ene),
-        mult: (special ? 2.8 : 1.6) * (0.6 + weaponImpact(ene) / 100) * (1 + p.stats.weapons / 150) * itemMult(ene, p.items.ene.inv), brk: special ? 18 : 12 };
-    }
-    const pow = p.items.pow?.def;
-    if (pow) {
-      const e = DT_ELEMENT[pow.dt] || 'kin';
-      C.pow = { id: 'pow', name: pow.n, icon: pow.i, el: e, cost: { any: 5 }, kind: 'atk', fire: weaponFire(pow),
-        mult: 4.2 * (0.6 + weaponImpact(pow) / 120) * (1 + p.stats.weapons / 150) * itemMult(pow, p.items.pow.inv), brk: 30 };
-    }
+    const w = p.wpn;
+    C.kin = { id: 'kin', name: w?.n || '素手', icon: w?.i, cost: {}, kind: 'normal', el: DT_ELEMENT[w?.dt] || 'kin', fire: weaponFire(w) };
+    // affinity: a card of the job's own element (the class always matches) → attack / break ×1.2
+    const aff = c => (c.el === p.element ? Content.AFFINITY : 1);
+    const { mel, gre, cls } = p.deck;
     if (mel) {
-      const e = plugElement(mel, p.element);
-      C.mel = { id: 'mel', name: mel.n, icon: mel.i, el: e, cost: { [costEl(e)]: 2 }, kind: 'atk', mult: 2.6 * (1 + p.stats.melee / 100), brk: 22 };
+      C.mel = { id: 'mel', name: mel.plug.n, icon: mel.plug.i, el: mel.el, cost: { [costEl(mel.el)]: 2 }, kind: 'atk', brk: 22 };
+      C.mel.mult = 2.6 * mel.mult * aff(C.mel); C.mel.aff = aff(C.mel) > 1;
     }
     if (gre) {
-      const e = plugElement(gre, p.element);
-      C.gre = { id: 'gre', name: gre.n, icon: gre.i, el: e, cost: { [costEl(e)]: 3 }, kind: 'atk', aoe: true, mult: 1.5 * (1 + p.stats.grenade / 100), brk: 14 };
+      C.gre = { id: 'gre', name: gre.plug.n, icon: gre.plug.i, el: gre.el, cost: { [costEl(gre.el)]: 3 }, kind: 'atk', aoe: true, brk: 14 };
+      C.gre.mult = 1.5 * gre.mult * aff(C.gre); C.gre.aff = aff(C.gre) > 1;
     }
-    if (cls) C.cls = { id: 'cls', name: cls.n, icon: cls.i, cost: { prism: 2 }, kind: 'class' };
+    if (cls) C.cls = { id: 'cls', name: cls.plug.n, icon: cls.plug.i, el: cls.el, cost: { prism: 2 }, kind: 'class', mult: cls.mult };
     return C;
   }
 
@@ -570,21 +616,15 @@
     const m = await bungieApi('/Platform/User/GetMembershipsForCurrentUser/');
     const dm = m.destinyMemberships.find(x => x.membershipId === m.primaryMembershipId) || m.destinyMemberships[0];
     const prof = await bungieApi(`/Platform/Destiny2/${dm.membershipType}/Profile/${dm.membershipId}/?components=102,200,201,205,304`);
-    const statsOf = iid => prof.itemComponents?.stats?.data?.[iid]?.stats;
     const have = new Set(S.inv.filter(x => x.iid).map(x => x.iid));
     let added = 0;
     const take = (it) => {
       if (!it.itemInstanceId) return null;
       const def = Data.byHash.get(it.itemHash);
-      if (!def || (def.it !== 2 && def.it !== 3) || !SLOT_OF_BUCKET[def.bk]) return null;
+      if (!def || def.it !== 2 || !ARMOR_SLOTS.includes(SLOT_OF_BUCKET[def.bk])) return null;   // armor only (weapons are job cards now)
       let inv = S.inv.find(x => x.iid === it.itemInstanceId);
       if (!inv) {
-        const extra = { iid: it.itemInstanceId };
-        if (def.it === 2) {
-          const ls = statsOf(it.itemInstanceId) || {};
-          extra.st = Object.fromEntries(Object.values(STAT).map(h => [h, ls[h]?.value || 0]));
-        }
-        inv = addItem(def, 'd2', extra);
+        inv = addItem(def, 'd2', { iid: it.itemInstanceId });
         added++;
       }
       return { inv, def };
@@ -616,7 +656,6 @@
     // web fonts first, so canvas text (battle popups / banners) never falls back to the OS font
     await Promise.race([Promise.all(["700 16px 'Noto Sans JP'", "800 16px Cinzel", "700 16px Rajdhani", "800 16px 'Shippori Mincho'"].map(f => document.fonts.load(f))), sleep(2500)]).catch(() => {});
     loadSave();
-    if (S && S.armorV !== 2) { ensureArmor(); save(); }
     renderTop();
   }
 
@@ -732,41 +771,16 @@
 
   /* ----- JOB CARDS ----- */
   let viewJobId = null;
-  function renderJobs(body) {
-    const sorted = [...S.jobs].sort((a, b) => (b.r || 3) - (a.r || 3) || b.lv - a.lv);
-    const view = jobById(viewJobId) || activeJob();
-    viewJobId = view.id;
-    const grid = el(`<div class="jgrid">${sorted.map(j => jobCardHtml(j, (j.id === view.id ? 'sel ' : '') + (j.id === S.activeJob ? 'act' : ''))).join('')}
-      ${Array.from({ length: Math.max(0, 10 - sorted.length) }, () => '<div class="icard empty">?</div>').join('')}</div>`);
-    paintJobCanvases(grid);
-    $$('[data-job]', grid).forEach(c => c.onclick = () => { viewJobId = c.dataset.job; renderHub('job'); });
-    body.appendChild(grid);
-    const sub = Data.byHash.get(view.sub);
-    const e = subElement(sub);
-    body.appendChild(el(`<div class="jname"><b>${esc(view.name)}</b><span class="stars r${view.r || 3}">${'★'.repeat(view.r || 3)}</span><span class="muted">${CLASS_NAME[view.cl]} / ${esc(sub?.n || '?')}</span></div>`));
-    const btns = el(`<div class="mh-row">
-      ${view.id === S.activeJob ? '<span class="mh-chip on">使用中</span>' : '<button type="button" class="mbtn blue use">このジョブにする</button>'}
-      <button type="button" class="mbtn blue info">アビリティ詳細</button>
-      <button type="button" class="mbtn teal sp">スキルパネル</button></div>`);
-    btns.querySelector('.use')?.addEventListener('click', () => { S.activeJob = view.id; save(); renderHub('job'); });
-    btns.querySelector('.info').onclick = () => openJobDetail(view);
-    btns.querySelector('.sp').onclick = () => openSkillPanel(view);
-    body.appendChild(btns);
-    body.appendChild(el(`<div class="jabil">${['sup', 'cls', 'mel', 'gre'].map(k => { const p = Data.plugs.get(view[k]); const kind = ABIL_KINDS.find(x => x.k === k); return p ? `<span><img src="${img(p.i)}" alt="">${kind.n}<b>${esc(p.n)}</b></span>` : ''; }).join('')}</div>`));
-    const hero = el(`<div class="mh-stage"></div>`);
-    hero.appendChild(outfitHero(lookOf(view.cl), view.cl, e));
-    body.appendChild(hero);
-  }
-  function abilityRow(job, k) {
-    const p = Data.plugs.get(job[k]);
-    const kind = ABIL_KINDS.find(x => x.k === k);
-    return p ? `<div class="opt"><img src="${img(p.i)}"><div><div>${kind.n}: ${esc(p.n)}</div><div class="d">${esc(p.d || '')}</div></div></div>` : '';
-  }
+  // job detail: role, super, signature weapon (effect), usable elements, deck
   function openJobDetail(job) {
+    const R = Content.ROLES[jobRole(job)], sup = Data.plugs.get(job.sup), w = jobWeapon(job), fx = weaponFx(w);
+    const row = (icon, head, name, d) => `<div class="opt"><img src="${img(icon)}" alt=""><div><div>${esc(head)}: ${esc(name)}</div><div class="d">${esc(d || '')}</div></div></div>`;
     const m = el(`<div class="modal mob-modal"><div class="panel">
       <div class="row"><b>${esc(job.name)}</b><span class="grow"></span><button type="button" class="mbtn x">閉じる</button></div>
-      <div class="muted" style="font-size:12px;margin:6px 0">${CLASS_NAME[job.cl]} · ★${job.r || 3} · Lv.${job.lv}/${jobMaxLv(job)} · EXP ${job.xp || 0}/${job.lv * 100}</div>
-      ${['sup', 'cls', 'mel', 'gre', 'mov'].map(k => abilityRow(job, k)).join('')}
+      <div class="muted" style="font-size:12px;margin:6px 0">${CLASS_NAME[job.cl]} · ${esc(R.n)} · ★${job.r || 3} · Lv.${job.lv}/${jobMaxLv(job)} · EXP ${job.xp || 0}/${job.lv * 100}<br>
+        使える属性: ${jobElements(job).map(e => ELEMENT_NAME[e]).join(' / ')} · ロール特性: ${esc(R.d)}</div>
+      ${sup ? row(sup.i, 'スーパー', sup.n, sup.d) : ''}
+      ${w ? row(w.i, '固有武器', w.n, `${w.t || ''} — ${fx.n}${fx.perk ? `(${fx.perk})` : ''}`) : ''}
       ${S.jobs.length > 1 && job.id !== S.activeJob ? `<button type="button" class="mbtn red del" style="margin-top:10px">ジョブを解放(+${RARITY[job.r || 3].refund} グリマー)</button>` : ''}
     </div></div>`);
     m.querySelector('.x').onclick = () => m.remove();
@@ -775,7 +789,7 @@
       S.jobs = S.jobs.filter(x => x !== job);
       S.glimmer += RARITY[job.r || 3].refund;
       viewJobId = null;
-      save(); m.remove(); renderHub('job');
+      save(); m.remove(); renderHub('jobs');
     });
     document.body.appendChild(m);
   }
@@ -787,14 +801,14 @@
     const sh = el0 === 'prism' || el0 === 'kin' ? 'light' : el0;
     const P = (type, v, cost, shard = sh) => ({ type, v, cost, shard });
     return [
-      P('trait', 0, 0), P('atk', 5, 3), P('hp', 50, 3), P('brk', 3, 4, 'light'),
-      P('brk', 5, 6), P('el', 5, 6), P('atk', 5, 6), P('crit', 3, 6, 'light'),
+      P('trait', 0, 0), P('atk', 5, 3), P('hp', 50, 3), P('brk', 10, 4, 'light'),
+      P('brk', 15, 6), P('el', 5, 6), P('atk', 5, 6), P('crit', 3, 6, 'light'),
       P('hp', 100, 10), P('atk', 10, 10), P('el', 10, 12), P('crit', 5, 10, 'light'),
-      P('hp', 150, 16), P('brk', 10, 16), P('el', 15, 20), P('awaken', 10, 30, 'light'),
+      P('hp', 150, 16), P('brk', 30, 16), P('el', 15, 20), P('awaken', 10, 30, 'light'),
     ];
   }
   const PANEL_LABEL = { trait: 'ジョブ特性', atk: '攻撃力', hp: 'HP', brk: 'ブレイク力', el: '属性強化', crit: 'クリティカル', awaken: '覚醒' };
-  const panelValue = p => p.type === 'hp' || p.type === 'atk' ? `+${p.v}` : p.type === 'trait' ? '' : `+${p.v}%`;
+  const panelValue = p => p.type === 'hp' || p.type === 'atk' || p.type === 'brk' ? `+${p.v}` : p.type === 'trait' ? '' : `+${p.v}%`;
   function panelBonus(job) {
     const b = { hp: 0, atk: 0, brk: 0, el: 0, crit: 0, awaken: 0 };
     const un = new Set(job.sp || [0]);
@@ -817,7 +831,7 @@
         <div class="spgrid">${P.map((p, i) => un.has(i)
           ? `<button type="button" class="sp-cell on t-${p.type}" disabled><span>${PANEL_LABEL[p.type]}</span><b>${panelValue(p)}</b></button>`
           : `<button type="button" class="sp-cell lock ${canUnlock(i) ? 'can' : ''}" data-i="${i}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>${PANEL_LABEL[p.type]}${panelValue(p)}</span><small>${SHARD_NAME[p.shard]} ×${p.cost}${i === 15 ? ' · 12枚解放後' : ''}</small></button>`).join('')}</div>
-        <div class="muted" style="font-size:12px;margin-top:10px">解放 ${unlockedN} / 16 · HP +${b.hp} / 攻撃力 +${b.atk} / ブレイク力 +${b.brk}% / 属性 +${b.el}% / クリティカル +${b.crit}%${b.awaken ? ' / 覚醒' : ''}</div>
+        <div class="muted" style="font-size:12px;margin-top:10px">解放 ${unlockedN} / 16 · HP +${b.hp} / 攻撃力 +${b.atk} / ブレイク力 +${b.brk} / 属性 +${b.el}% / クリティカル +${b.crit}%${b.awaken ? ' / 覚醒' : ''}</div>
         <button type="button" class="mbtn teal auto" style="width:100%;margin-top:10px">おまかせ解放</button>`;
       m.querySelector('.x').onclick = () => { m.remove(); renderHub(hubTab); };
       $$('.sp-cell[data-i]', m).forEach(c => c.onclick = () => {
@@ -835,19 +849,34 @@
     document.body.appendChild(m);
   }
 
-  // Item list → card picker; tapping a card opens its detail (with 装備する)
+  // Armor list → card picker; tapping a card opens its detail (with 装備する)
   function openPicker(cls, slot) {
     const list = S.inv.map(inv => ({ inv, def: Data.byHash.get(inv.h) }))
-      .filter(x => x.def && SLOT_OF_BUCKET[x.def.bk] === slot && (x.def.it === 3 || x.def.cl === cls || x.def.cl === 3))
-      .sort((a, b) => (itemStars(b.def, b.inv) - itemStars(a.def, a.inv)) || a.def.n.localeCompare(b.def.n, 'ja'));
-    const equip = x => { if (isWeaponSlot(slot)) equipWeapon(slot, x.inv.id); else S.loadout[cls][slot] = x.inv.id; save(); renderHub('gear'); };
+      .filter(x => x.def && x.def.it === 2 && SLOT_OF_BUCKET[x.def.bk] === slot && (x.def.cl === cls || x.def.cl === 3))
+      .sort((a, b) => (itemStars(b.def, b.inv) - itemStars(a.def, a.inv)) || (b.inv.lb || 0) - (a.inv.lb || 0) || a.def.n.localeCompare(b.def.n, 'ja'));
     const m = el(`<div class="modal mob-modal"><div class="panel">
       <div class="row"><b>${SLOT_NAME[slot]}</b><span class="muted" style="font-size:12px">所持 ${list.length}</span><span class="grow"></span><button type="button" class="mbtn x">BACK</button></div>
       <div class="picker2">${list.map((x, i) => itemCard(x.def, x.inv, { attrs: `data-i="${i}"`, badge: x.inv.src === 'd2' ? 'D2' : '' })).join('')}</div>
       <div class="row" style="margin-top:10px"><button type="button" class="mbtn red un">外す</button></div></div></div>`);
     m.querySelector('.x').onclick = () => m.remove();
-    m.querySelector('.un').onclick = () => { if (isWeaponSlot(slot)) equipWeapon(slot, null); else delete S.loadout[cls][slot]; save(); m.remove(); renderHub('gear'); };
-    $$('[data-i]', m).forEach(c => c.onclick = () => openCardDetail(list, +c.dataset.i, x => { m.remove(); equip(x); }));
+    m.querySelector('.un').onclick = () => { delete S.loadout[cls][slot]; save(); m.remove(); renderHub('gear'); };
+    $$('[data-i]', m).forEach(c => c.onclick = () => openCardDetail(list, +c.dataset.i, x => { m.remove(); S.loadout[cls][slot] = x.inv.id; save(); renderHub('gear'); }));
+    document.body.appendChild(m);
+  }
+  // Deck card picker (grenade / melee / class ability / ghost) for a job; cards that don't fit are greyed out
+  function openDeckPicker(job, k) {
+    let list;
+    if (k === 'ghost') list = S.inv.map(inv => ({ inv, def: Data.ghostByHash.get(inv.h) })).filter(x => x.def).sort((a, b) => (b.def.tt - a.def.tt) || a.def.n.localeCompare(b.def.n, 'ja'));
+    else list = (S.abils || []).filter(a => a.k === k && abInfo(a.h)?.cls.has(job.cl)).map(ab => ({ inv: ab, def: abDef(ab, job), ok: abFits(ab, job) }))
+      .sort((a, b) => (b.ok - a.ok) || (b.inv.r - a.inv.r) || (b.inv.lb || 0) - (a.inv.lb || 0) || a.def.n.localeCompare(b.def.n, 'ja'));
+    const m = el(`<div class="modal mob-modal"><div class="panel">
+      <div class="row"><b>${DECK_NAME[k]}</b><span class="muted" style="font-size:12px">所持 ${list.length}${k === 'ghost' ? '' : ` · 使える属性: ${jobElements(job).map(e => ELEMENT_NAME[e]).join(' / ')}`}</span><span class="grow"></span><button type="button" class="mbtn x">BACK</button></div>
+      <div class="picker2">${list.map((x, i) => itemCard(x.def, x.inv, { attrs: `data-i="${i}"`, cls: x.ok === false ? 'off' : '', badge: x.def.el && x.def.el === jobElement(job) ? '相性' : '' })).join('')}</div></div></div>`);
+    m.querySelector('.x').onclick = () => m.remove();
+    $$('[data-i]', m).forEach(c => c.onclick = () => openCardDetail(list, +c.dataset.i, x => {
+      if (x.ok === false) { toast(`このジョブでは使えない属性です(${jobElements(job).map(e => ELEMENT_NAME[e]).join(' / ')})`); return; }
+      job.deck[k] = x.inv.id; save(); m.remove(); renderHub(hubTab);
+    }));
     document.body.appendChild(m);
   }
   // Hero sprite in the armor's colors (filled in once the icon colors are known)
@@ -857,16 +886,6 @@
     hero3DFor(c, cls, o);
     return c;
   }
-  function openGhostPicker() {
-    const list = S.inv.map(inv => ({ inv, def: Data.ghostByHash.get(inv.h) })).filter(x => x.def)
-      .sort((a, b) => (b.def.tt - a.def.tt) || a.def.n.localeCompare(b.def.n, 'ja'));
-    const m = el(`<div class="modal mob-modal"><div class="panel">
-      <div class="row"><b>ゴースト</b><span class="muted" style="font-size:12px">所持 ${list.length}</span><span class="grow"></span><button type="button" class="mbtn x">BACK</button></div>
-      <div class="picker2">${list.map((x, i) => itemCard(x.def, x.inv, { attrs: `data-i="${i}"` })).join('')}</div></div></div>`);
-    m.querySelector('.x').onclick = () => m.remove();
-    $$('[data-i]', m).forEach(c => c.onclick = () => openCardDetail(list, +c.dataset.i, x => { S.ghost = x.inv.id; save(); m.remove(); renderHub('gear'); }));
-    document.body.appendChild(m);
-  }
   // Card detail: framed card with the item's API screenshot (or icon), stars, description, stats
   function openCardDetail(list, index, onEquip) {
     S.fav ||= {};
@@ -875,20 +894,20 @@
     const draw = () => {
       const { def, inv } = list[i];
       const isGhost = !def.it && Data.ghostByHash.has(def.h);
-      const el0 = DT_ELEMENT[def.dt];
+      const el0 = def.ab ? def.el : DT_ELEMENT[def.dt];
       const stars = itemStars(def, inv);
-      const fire = def.it === 3 ? weaponFire(def) : null;
-      const rows = def.it === 3
-        ? [['威力', weaponImpact(def)], ['フレーム', fire.frame?.n || '-'], ['発射数', fire.shots], ['倍率', '×' + itemMult(def, inv).toFixed(2)]]
-        : def.it === 2 ? Object.keys(STAT).map(k => [STAT_LABEL[k], inv.st?.[STAT[k]] || 0])
+      const arm = def.it === 2 ? armorStats(def, inv) : null;
+      const rows = def.ab ? [['種類', def.t], ['属性', def.els.map(e => ELEMENT_NAME[e]).join(' / ')], ['クラス', def.cls.map(c => CLASS_NAME[c]).join(' / ')], ['威力', '×' + abMult(inv).toFixed(2)]]
+        : arm ? [['特性', arm.trait.n], ...Content.STATS.filter(x => arm.s[x.k]).map(x => [x.n, `+${arm.s[x.k]}${x.pct ? '%' : ''}`])]
         : Content.ghostPerksFor(def.h, def.tt).map(q => ['効果', q.n]);
+      const maxLb = def.it === 2 ? ARMOR_MAX_LB : MAX_LB;
       const setN = def.set && Data.sets[def.set] ? `シリーズ「${Data.sets[def.set].n}」 2部位: ${Content.setBonus2For(def.set, Data.sets[def.set].n).n} / 4部位: ${Content.setEffectFor(def.set, Data.sets[def.set].n).n}` : '';
       m.innerHTML = `
         <div class="ccard tier${stars}">
           <div class="ch"><img src="${img(def.i)}" alt=""><b>${esc(def.n)}</b><span class="cs">${'★'.repeat(stars)}</span></div>
           <div class="ca"><img src="${img(def.s || def.i)}" alt="${esc(def.n)}">${stars >= 5 ? `<span class="ex">${stars === 6 ? '★6 MAX' : 'EXOTIC'}</span>` : ''}</div>
           <div class="cb">
-            <div class="ct">${esc(def.t || (isGhost ? 'ゴーストの外殻' : ''))}${el0 ? ` · <span style="color:${Sprites.ELEMENT_COLORS[el0]}">${ELEMENT_NAME[el0]}</span>` : ''} · ${TIER[def.tt]?.n || ''}${inv?.lb ? ` · 限界突破 ${inv.lb}/${MAX_LB}` : ''}</div>
+            <div class="ct">${esc(def.t || (isGhost ? 'ゴーストの外殻' : ''))}${el0 ? ` · <span style="color:${Sprites.ELEMENT_COLORS[el0]}">${ELEMENT_NAME[el0]}</span>` : ''} · ${TIER[def.tt]?.n || ''}${inv?.lb ? ` · 限界突破 ${inv.lb}/${maxLb}` : ''}</div>
             ${def.fx || def.d ? `<div class="cd">${esc(def.fx || def.d)}</div>` : ''}
             ${setN ? `<div class="cd set">${esc(setN)}</div>` : ''}
             <div class="cgrid">${rows.map(([k, v]) => `<span>${esc(k)}<b>${esc(v)}</b></span>`).join('')}</div>
@@ -913,10 +932,9 @@
 
   /* ----- GACHA (glimmer only, no real money): job / armor / weapon / ghost ----- */
   const GACHA = {
-    job:    { n: 'ジョブ', cost: 500, col: ['#c8901e', '#ffd36a'], desc: 'サブクラス・近接・グレネード・クラススキル・スーパーの組み合わせがランダムなジョブ。クラスも混合。', rates: '★5: 10% / ★4: 30% / ★3: 60% · 10回で★4以上1つ確定' },
-    armor:  { n: '防具', cost: 400, col: ['#2f6fc0', '#7ab0f0'], desc: 'レジェンダリーのシリーズ防具かエキゾチック防具が1部位(クラス混合)。同じシリーズを2部位・4部位そろえるとシリーズ効果。同じ防具は限界突破。', rates: 'エキゾチック: 10% / 高ステータス: 30% / 通常: 60% · 10回で高ステータス以上1つ確定' },
-    weapon: { n: '武器', cost: 300, col: ['#7a3fc8', '#b07af0'], desc: 'キネティック・エネルギー・パワー武器(全クラス共通)。同じ武器は限界突破で威力アップ。', rates: '★5: 3% / ★4: 17% / ★3: 35% / ★2: 45% · 10回で★3以上1つ確定' },
-    ghost:  { n: 'ゴースト', cost: 300, col: ['#2f9a92', '#8ae8e0'], desc: 'ゴーストの外殻。外殻ごとに固定のパッシブ効果(エキゾチックは2つ)。', rates: '★5: 15% / ★4: 85%' },
+    job:     { n: 'ジョブ', cost: 500, col: ['#c8901e', '#ffd36a'], desc: 'スーパーと固有武器(D2の武器)の組み合わせがランダムなジョブカード。スーパーでロール、武器のパークで通常攻撃の効果が決まる。クラス・サブクラスも混合。', rates: '★5: 10% / ★4: 30% / ★3: 60% · 10回で★4以上1つ確定' },
+    armor:   { n: '防具', cost: 400, col: ['#2f6fc0', '#7ab0f0'], desc: 'シリーズ防具かエキゾチック防具が1部位(クラス混合)。シリーズごとに特性(ブレイク特化など)。HP・ガードはシリーズで固定、同じ防具が出るたびに特性ステータスが強化(最大10回)。2部位・4部位でシリーズ効果。', rates: 'エキゾチック: 10% / レジェンダリー: 90%' },
+    ability: { n: 'アビリティ', cost: 300, col: ['#7a3fc8', '#b07af0'], desc: 'グレネード・近接・クラスアビリティ・ゴーストのカード。ジョブと同じクラス・使える属性のカードだけ装備でき、ジョブと同じ属性なら相性ボーナス(攻撃・ブレイク×1.2)。同じカードは限界突破。', rates: '★5: 10% / ★4: 30% / ★3: 60% · 10回で★4以上1つ確定' },
   };
   let gachaTab = 'job';
   function engramSprite(dark = '#7a3fc8', light = '#b07af0') {
@@ -926,51 +944,6 @@
     const pal = { K: '#1a0f2a', P: dark, L: light, W: '#f4e9ff' };
     rows.forEach((r, y) => [...r].forEach((ch, x) => { if (pal[ch]) { g.fillStyle = pal[ch]; g.fillRect(x, y, 1, 1); } }));
     return c;
-  }
-  function renderEngram(body) {
-    const tabs = el(`<div class="gtabs">${Object.entries(GACHA).map(([k, v]) => `<button type="button" class="${k === gachaTab ? 'active' : ''}" data-k="${k}">${v.n}</button>`).join('')}</div>`);
-    tabs.querySelectorAll('button').forEach(b => b.onclick = () => { gachaTab = b.dataset.k; renderHub('engram'); });
-    body.appendChild(tabs);
-    const G = GACHA[gachaTab];
-    const d = el(`<div class="engram mob-panel">
-      <div class="ec"></div>
-      <div class="en">${G.n}・エングラム</div>
-      <div class="muted" style="font-size:12px;line-height:1.7">${esc(G.desc)}<br>${esc(G.rates)}<br>グリマーのみで解読(課金なし)</div>
-      <div class="mh-row" style="justify-content:center">
-        <button type="button" class="mbtn blue p1">1回 (${G.cost})</button>
-        <button type="button" class="mbtn gold p10">10回 (${G.cost * 9})</button>
-      </div></div>`);
-    d.querySelector('.ec').appendChild(spriteCanvas(engramSprite(...G.col), 6));
-    const pull = n => {
-      const cost = n === 10 ? G.cost * 9 : G.cost;
-      if (S.glimmer < cost) { toast('グリマーが足りません — クエストをクリアして集めましょう'); return; }
-      S.glimmer -= cost;
-      const results = [];
-      for (let i = 0; i < n; i++) {
-        const last = n === 10 && i === 9;
-        if (gachaTab === 'job') {
-          const r = last ? rollRarity(4) : rollRarity();
-          results.push({ job: grantJob(rollJob(rand(3), r)), r });
-          continue;
-        }
-        if (gachaTab === 'armor') {
-          const a = rollArmorPiece(rand(3), (last ? rollRarity(4) : rollRarity()) + 1);
-          if (a) results.push(grantArmor(a, 'gacha'));
-          continue;
-        }
-        const it = rollGearItem(gachaTab, false, last ? 4 : 0);
-        if (it) results.push(grantItem(it, 'gacha'));
-      }
-      // 解読のおまけ: element shards
-      const bonusEl = pick(Object.keys(SHARD_NAME));
-      const bonus = n === 10 ? 10 : 1;
-      S.shards ||= {}; S.shards[bonusEl] = (S.shards[bonusEl] || 0) + bonus;
-      save(); updateGlimmer();
-      showGachaResult(results, { el: bonusEl, n: bonus });
-    };
-    d.querySelector('.p1').onclick = () => pull(1);
-    d.querySelector('.p10').onclick = () => pull(10);
-    body.appendChild(d);
   }
   function showGachaResult(results, bonus) {
     const m = el(`<div class="gres">
@@ -986,7 +959,7 @@
       <div class="gbonus"><i style="background:${Sprites.ELEMENT_COLORS[bonus.el]}"></i><b>${SHARD_NAME[bonus.el]}の欠片 ×${bonus.n}</b><span>解読のおまけが手に入りました!</span></div>
       <button type="button" class="mbtn gold ok">OK</button></div>`);
     paintJobCanvases(m);
-    m.querySelector('.ok').onclick = () => { m.remove(); renderHub('engram'); };
+    m.querySelector('.ok').onclick = () => { m.remove(); renderHub('summon'); };
     document.body.appendChild(m);
   }
 
@@ -1216,10 +1189,10 @@
   }
 
   /* ----- JOBS ----- */
-  function jobStats(job) {
-    const prev = S.activeJob; S.activeJob = job.id;
-    try { return buildPlayer(); } finally { S.activeJob = prev; }
-  }
+  const jobStats = job => buildPlayer(job);
+  // the six stats as bars (JOBS / GEAR)
+  const statBars = st => Content.STATS.map(x => `<div class="J-st"><span>${x.n}</span><i><em style="width:${Math.min(100, st[x.k] / x.max * 100)}%"></em></i><b>${Math.round(st[x.k]).toLocaleString()}${x.pct ? '%' : ''}</b></div>`).join('');
+  const elChips = els => els.map(e => `<span class="J-elc" style="--c:${elColor(e)}"${icAttr(e)}>${elIcon(e)}${ELEMENT_NAME[e]}</span>`).join('');
   // painted job-card backgrounds per element (art/ui/job_<element>.webp, 1024x1536 with the frame)
   const EL_ICON = new Set(['solar', 'arc', 'void', 'stasis', 'strand', 'prism']);   // art/ui/el_<element>.webp
   const icAttr = e => (EL_ICON.has(e) ? ` data-ic="${e}"` : '');
@@ -1232,21 +1205,24 @@
     viewJobId = view.id;
     const sub = Data.byHash.get(view.sub), e = subElement(sub), col = elColor(e);
     const ps = jobStats(view);
-    const statBar = (k, v, max) => `<div class="J-st"><span>${k}</span><i><em style="width:${Math.min(100, v / max * 100)}%"></em></i><b>${v.toLocaleString()}</b></div>`;
-    const ab = k => { const p = Data.plugs.get(view[k]); const kind = ABIL_KINDS.find(x => x.k === k); return p ? `<div class="J-ab"><img src="${img(p.i)}" alt=""><div><b>${esc(p.n)}</b><small>${kind.n}</small></div></div>` : ''; };
+    const R = ps.roleDef, w = ps.wpn, fx = ps.wfx;
+    const ab = k => { const d = ps.deck[k]; return d ? `<div class="J-ab"><img src="${img(d.plug.i)}" alt=""><div><b>${esc(d.plug.n)}</b><small>${AB_KINDS[k]} · ${ELEMENT_NAME[d.el] || ''}${d.el === e ? ' · 相性' : ''}</small></div></div>` : ''; };
     const sup = Data.plugs.get(view.sup);
     body.innerHTML = `
       <div class="J-big${jobBg(e)}" style="--c:${col}"><div class="J-bh"><span class="J-el"${icAttr(e)}><i></i>${ELEMENT_NAME[e] || ''}</span><span class="stars r${view.r || 3}">${'★'.repeat(view.r || 3)}</span></div><div class="J-art"></div><b class="J-bn">${esc(view.name)}</b></div>
       <section class="J-list"><div class="H-ptitle big">${svgI(NAV[2][2])}JOB SELECT <small>${S.jobs.length} JOBS · ジョブを選んで装備</small></div>
-        <div class="J-cards">${sorted.map(j => { const ee = subElement(Data.byHash.get(j.sub)); return `<button type="button" class="J-card ${j.id === view.id ? 'sel' : ''} ${j.id === S.activeJob ? 'act' : ''}${jobBg(ee)}" data-job="${j.id}" style="--c:${elColor(ee)}">
+        <div class="J-cards">${sorted.map(j => { const ee = jobElement(j); return `<button type="button" class="J-card ${j.id === view.id ? 'sel' : ''} ${j.id === S.activeJob ? 'act' : ''}${jobBg(ee)}" data-job="${j.id}" style="--c:${elColor(ee)}">
           <span class="J-el"${icAttr(ee)}><i></i>${ELEMENT_NAME[ee] || ''}</span><span class="stars r${j.r || 3}">${'★'.repeat(j.r || 3)}</span>
-          <canvas data-cls="${j.cl}" data-el="${ee}"></canvas><b>${esc(j.name)}</b><small>${CLASS_NAME[j.cl]} · Lv.${j.lv}</small>${j.id === S.activeJob ? '<em>EQUIPPED</em>' : ''}</button>`; }).join('')}</div></section>
+          <canvas data-cls="${j.cl}" data-el="${ee}"></canvas><b>${esc(j.name)}</b><small>${CLASS_NAME[j.cl]} · ${esc(Content.ROLES[jobRole(j)].n)} · Lv.${j.lv}</small>${j.id === S.activeJob ? '<em>EQUIPPED</em>' : ''}</button>`; }).join('')}</div></section>
       <aside class="H-panel J-info" style="--c:${col}">
-        <h2>${esc(view.name)}</h2><div class="J-sub">${CLASS_NAME[view.cl]} · ${esc(sub?.n || '')}</div>
-        <div class="H-k">JOB STATS</div>
-        ${statBar('HP', ps.maxHp, 4000)}${statBar('ATTACK', ps.atk, 600)}${statBar('BREAK', Math.round(ps.brkMult * 100), 200)}${statBar('CRIT', Math.round(ps.crit * 100), 50)}
-        <div class="H-k">ABILITIES</div><div class="J-abs">${['gre', 'mel', 'cls', 'mov'].map(ab).join('')}</div>
+        <h2>${esc(view.name)}</h2><div class="J-sub">${CLASS_NAME[view.cl]} · ${esc(sub?.n || '')} · <b class="J-role">${esc(R.n)}</b></div>
+        <div class="J-els">${elChips(ps.elements)}</div>
+        <div class="H-k">JOB STATS <small>装備込み</small></div>
+        ${statBars(ps.stats)}
         <div class="H-k">SUPER</div>${sup ? `<div class="J-sup"><img src="${img(sup.i)}" alt=""><div><b>${esc(sup.n)}</b><small>${esc((sup.d || '').slice(0, 60))}</small></div></div>` : ''}
+        <div class="H-k">SIGNATURE WEAPON <small>通常攻撃</small></div>${w ? `<div class="J-sup J-wpn"><img src="${img(w.i)}" alt=""><div><b>${esc(w.n)}</b><small>${esc(w.t || '')}${fx.perk ? ` · ${esc(fx.perk)}` : ''}</small><em>${esc(fx.n)}</em></div></div>` : ''}
+        <div class="H-k">ROLE <small>${esc(R.n)}</small></div><div class="J-roled">${esc(R.d)}</div>
+        <div class="H-k">DECK</div><div class="J-abs">${['gre', 'mel', 'cls'].map(ab).join('')}${ps.ghost ? `<div class="J-ab"><img src="${img(ps.ghost.i)}" alt=""><div><b>${esc(ps.ghost.n)}</b><small>ゴースト</small></div></div>` : ''}</div>
         <div class="J-lv"><span>JOB LEVEL Lv.${view.lv}</span><b>${view.xp || 0} / ${view.lv * 100}</b><i><em style="width:${Math.min(100, (view.xp || 0) / (view.lv * 100) * 100)}%"></em></i></div>
         <div class="J-btns">${view.id === S.activeJob ? '<span class="H-btn on">EQUIPPED</span>' : '<button type="button" class="H-btn gold use">EQUIP JOB</button>'}
           <button type="button" class="H-btn sp">スキルパネル</button><button type="button" class="H-btn info">詳細</button></div>
@@ -1263,38 +1239,42 @@
   let gearSel = null;
   function renderGear2(body) {
     const job = activeJob(), cls = job.cl;
-    const p = buildPlayer(), items = p.items;
-    const sub = Data.byHash.get(job.sub), e = subElement(sub);
-    const ginv = invById(S.ghost), gdef = ginv && Data.ghostByHash.get(ginv.h);
+    const p = buildPlayer(job), items = p.items;
+    const e = p.element;
     const tierName = d => TIER[d?.tt]?.n || '';
-    const wRow = k => { const x = items[k]; return `<button type="button" class="G-row ${x ? 'tier' + itemStars(x.def, x.inv) : 'empty'}" data-slot="${k}">
-        <span class="G-ic">${x ? `<img src="${img(x.def.i)}" alt="">` : '+'}</span><div><small>${SLOT_NAME[k]}</small><b>${x ? esc(x.def.n) : '未装備'}</b><em>${x ? `${esc(tierName(x.def))} ${esc(x.def.t || '')}` : ''}</em></div></button>`; };
+    // deck: grenade / melee / class ability / ghost
+    const dRow = k => {
+      if (k === 'ghost') { const gd = p.ghost, gi = invById(job.deck.ghost); return `<button type="button" class="G-row ${gd ? 'tier' + itemStars(gd, gi) : 'empty'}" data-deck="ghost">
+        <span class="G-ic">${gd ? `<img src="${img(gd.i)}" alt="">` : '+'}</span><div><small>ゴースト</small><b>${gd ? esc(gd.n) : '未装備'}</b><em>${gd ? esc(Content.ghostPerksFor(gd.h, gd.tt).map(q => q.n).join(' / ')) : ''}</em></div></button>`; }
+      const d = p.deck[k];
+      return `<button type="button" class="G-row ${d ? 'tier' + d.ab.r : 'empty'}" data-deck="${k}">
+        <span class="G-ic">${d ? `<img src="${img(d.plug.i)}" alt="">` : '+'}</span><div><small>${AB_KINDS[k]}</small><b>${d ? esc(d.plug.n) : '未装備'}</b><em>${d ? `<span style="color:${elColor(d.el)}">${ELEMENT_NAME[d.el] || ''}</span>${d.el === e ? ' · 相性ボーナス' : ''}${d.ab.lb ? ` · 限界突破+${d.ab.lb}` : ''}` : ''}</em></div></button>`;
+    };
     if (!ARMOR_SLOTS.includes(gearSel) || !items[gearSel]) gearSel = ARMOR_SLOTS.find(sl => items[sl]?.def.tt === 6) || ARMOR_SLOTS.find(sl => items[sl]) || null;
     const setOf = d => d?.set && Data.sets[d.set] ? Data.sets[d.set].n : '';
-    const aRow = sl => { const x = items[sl]; return `<button type="button" class="G-row ${x ? 'tier' + itemStars(x.def, x.inv) : 'empty'} ${x && sl === gearSel ? 'sel' : ''}" data-arm="${sl}">
-        <span class="G-ic">${x ? `<img src="${img(x.def.i)}" alt="">` : '+'}</span><div><small>${SLOT_NAME[sl]}</small><b>${x ? esc(x.def.n) : '未装備'}</b><em>${x ? esc(x.def.tt === 6 ? 'エキゾチック' : setOf(x.def) || tierName(x.def)) : ''}</em></div></button>`; };
-    const sel = gearSel && items[gearSel];
-    const power = Math.round(p.maxHp / 10 + p.atk * 4);
-    const st = Object.keys(STAT);
+    const aRow = sl => { const x = items[sl]; const tr = x ? armorStats(x.def, x.inv).trait : null; return `<button type="button" class="G-row ${x ? 'tier' + itemStars(x.def, x.inv) : 'empty'} ${x && sl === gearSel ? 'sel' : ''}" data-arm="${sl}">
+        <span class="G-ic">${x ? `<img src="${img(x.def.i)}" alt="">` : '+'}</span><div><small>${SLOT_NAME[sl]}${tr ? ` · ${tr.n}` : ''}</small><b>${x ? esc(x.def.n) : '未装備'}</b><em>${x ? esc(x.def.tt === 6 ? 'エキゾチック' : setOf(x.def) || tierName(x.def)) + (x.inv.lb ? ` +${x.inv.lb}` : '') : ''}</em></div></button>`; };
+    const sel = gearSel && items[gearSel], selSt = sel ? armorStats(sel.def, sel.inv) : null;
+    const power = Math.round(p.maxHp / 10 + p.atk * 4 + p.stats.brk + p.stats.spd);
     const setRows = p.sets.map(x => `<div class="G-perk set"><b>シリーズ「${esc(x.name)}」 ${x.count}/5</b>
         <p class="${x.count >= 2 ? 'on' : 'off'}">2部位: ${esc(x.two.n)}${x.count >= 2 ? ' <i>発動中</i>' : ''}</p>
         <p class="${x.count >= 4 ? 'on' : 'off'}">4部位: ${esc(x.four.n)}${x.count >= 4 ? ' <i>発動中</i>' : ''}</p></div>`).join('');
     body.innerHTML = `
-      <div class="G-head"><div class="H-ptitle big">${svgI(NAV[3][2])}GEAR / LOADOUT</div><small>${CLASS_NAME[cls]} // ${esc(job.name)} // <span style="color:${elColor(e)}">${ELEMENT_NAME[e] || ''}</span></small></div>
-      <section class="G-wpn"><div class="H-k">WEAPONS</div>${['kin', 'ene', 'pow'].map(wRow).join('')}</section>
-      <div class="G-hero"><div class="G-char"></div>${gdef ? `<img class="G-ghost" src="${img(gdef.i)}" alt="">` : ''}</div>
-      <div class="G-ghostrow"><button type="button" class="G-row ${gdef ? 'tier' + (gdef.tt === 6 ? 5 : 4) : 'empty'}" data-slot="ghost"><span class="G-ic">${gdef ? `<img src="${img(gdef.i)}" alt="">` : '+'}</span><div><small>ゴースト</small><b>${gdef ? esc(gdef.n) : '未装備'}</b><em>${gdef ? esc(Content.ghostPerksFor(gdef.h, gdef.tt).map(q => q.n).join(' / ')) : ''}</em></div></button></div>
+      <div class="G-head"><div class="H-ptitle big">${svgI(NAV[3][2])}DECK / LOADOUT</div><small>${CLASS_NAME[cls]} // ${esc(job.name)} // <span style="color:${elColor(e)}">${ELEMENT_NAME[e] || ''}</span> // ${esc(p.roleDef.n)}</small></div>
+      <section class="G-wpn"><div class="H-k">DECK <small>${p.elements.map(x => ELEMENT_NAME[x]).join('・')}</small></div>${['gre', 'mel', 'cls'].map(dRow).join('')}</section>
+      <div class="G-hero"><div class="G-char"></div>${p.ghost ? `<img class="G-ghost" src="${img(p.ghost.i)}" alt="">` : ''}</div>
+      <div class="G-ghostrow">${dRow('ghost')}</div>
       <section class="G-arm"><div class="H-k">ARMOR <small>${p.sets.some(x => x.count >= 2) ? 'シリーズ効果 発動中' : '同じシリーズ2部位・4部位でシリーズ効果'}</small></div>${ARMOR_SLOTS.map(aRow).join('')}</section>
       <aside class="H-panel G-detail">${sel ? `
-        <div class="G-dh tier${itemStars(sel.def, sel.inv)}"><img src="${img(sel.def.i)}" alt=""><div><b>${esc(sel.def.n)}</b><small>${SLOT_NAME[gearSel]}</small></div><em>${esc(tierName(sel.def))}</em></div>
-        <div class="G-dpow">◆ ${power.toLocaleString()} <small>${st.map(k => `${STAT_LABEL[k]}${sel.inv.st?.[STAT[k]] || 0}`).join(' ')}${sel.inv.lb ? ` · 限界突破+${sel.inv.lb}` : ''}</small></div>
+        <div class="G-dh tier${itemStars(sel.def, sel.inv)}"><img src="${img(sel.def.i)}" alt=""><div><b>${esc(sel.def.n)}</b><small>${SLOT_NAME[gearSel]} · ${esc(selSt.trait.n)}</small></div><em>${esc(tierName(sel.def))}</em></div>
+        <div class="G-dpow">${Content.STATS.filter(x => selSt.s[x.k]).map(x => `${x.n} +${selSt.s[x.k]}${x.pct ? '%' : ''}`).join(' · ')}<small>${sel.inv.lb ? `限界突破 ${sel.inv.lb}/${ARMOR_MAX_LB}` : '同じ防具を引くと特性ステータスが強化'}</small></div>
         ${sel.def.tt === 6 && sel.def.fx ? `<div class="G-perk"><b>エキゾチック</b><p>${esc(sel.def.fx)}</p></div>` : ''}` : ''}
         ${setRows || '<div class="G-perk"><b>シリーズ効果</b><p>同じシリーズの防具を2部位でボーナス、4部位でシリーズ効果</p></div>'}
         <div class="G-dbtn"><button type="button" class="H-btn chg">${sel ? `${SLOT_NAME[gearSel]}を変更` : '防具を装備'}</button></div></aside>
-      <section class="H-panel G-stats">${st.map(k => `<div class="J-st"><span>${STAT_LABEL[k]}</span><i><em style="width:${Math.min(100, p.stats[k] / 60 * 100)}%"></em></i><b>${p.stats[k]}</b></div>`).join('')}
+      <section class="H-panel G-stats">${statBars(p.stats)}
         <div class="G-pow"><small>POWER</small><b>◆ ${power.toLocaleString()}</b></div></section>`;
     heroInto($('.G-char', body), cls, e);
-    $$('[data-slot]', body).forEach(b => b.onclick = () => (b.dataset.slot === 'ghost' ? openGhostPicker() : openPicker(cls, b.dataset.slot)));
+    $$('[data-deck]', body).forEach(b => b.onclick = () => openDeckPicker(job, b.dataset.deck));
     $$('[data-arm]', body).forEach(b => b.onclick = () => { const sl = b.dataset.arm; if (!items[sl] || sl === gearSel) openPicker(cls, sl); else { gearSel = sl; renderHub('gear'); } });
     $('.chg', body).onclick = () => openPicker(cls, gearSel || ARMOR_SLOTS.find(sl => !items[sl]) || 'head');
   }
@@ -1323,13 +1303,13 @@
   }
 
   /* ----- SUMMON ----- */
-  const GACHA_RATES = { job: [[5, 10], [4, 30], [3, 60]], armor: [[5, 10], [4, 30], [3, 60]], weapon: [[5, 3], [4, 17], [3, 35], [2, 45]], ghost: [[5, 15], [4, 85]] };
+  const GACHA_RATES = { job: [[5, 10], [4, 30], [3, 60]], armor: [[5, 10], [4, 90]], ability: [[5, 10], [4, 30], [3, 60]] };
   const RATE_NAME = { 5: 'エキゾチック ★5', 4: 'レジェンダリー ★4', 3: 'レア ★3', 2: 'コモン ★2' };
   const daySeed = () => Math.floor(Date.now() / 86400000);
   function featured(tab, n = 3) {
-    const pool = tab === 'weapon' ? ['kin', 'ene', 'pow'].flatMap(sl => (Data.pool[sl] || []).filter(d => d.tt === 6))
+    const pool = tab === 'job' ? jobWeaponPool(6)
       : tab === 'armor' ? ARMOR_SLOTS.flatMap(sl => (Data.pool[sl] || []).filter(d => d.tt === 6))
-      : tab === 'ghost' ? Data.ghosts.filter(gh => gh.tt === 6) : Data.subclasses;
+      : Data.ghosts.filter(gh => gh.tt === 6);
     if (!pool.length) return [];
     const seed = daySeed();
     return Array.from({ length: Math.min(n, pool.length) }, (_, i) => pool[(seed * 7919 + i * 104729) % pool.length]);
@@ -1342,10 +1322,13 @@
     const results = [];
     for (let i = 0; i < n; i++) {
       const last = n === 10 && i === 9;
-      if (tab === 'job') { const r = last ? rollRarity(4) : rollRarity(); results.push({ job: grantJob(rollJob(rand(3), r)), r }); continue; }
-      if (tab === 'armor') { const a = rollArmorPiece(rand(3), (last ? rollRarity(4) : rollRarity()) + 1); if (a) results.push(grantArmor(a, 'gacha')); continue; }
-      const it = rollGearItem(tab, false, last ? 4 : 0);
-      if (it) results.push(grantItem(it, 'gacha'));
+      const r = last ? rollRarity(4) : rollRarity();
+      if (tab === 'job') { results.push({ job: grantJob(rollJob(rand(3), r)), r }); continue; }
+      if (tab === 'armor') { const d = rollArmorPiece(rand(3), Math.random() < 0.1 ? 6 : 5); if (d) results.push(grantItem(d, 'gacha')); continue; }
+      // ability engram: ghost shells (1 in 5) or a grenade / melee / class ability card of any class
+      if (Math.random() < 0.2) { const gh = rollGhost(r >= 5); if (gh) results.push(grantItem(gh, 'gacha')); continue; }
+      const a = rollAbility(r);
+      if (a) results.push(abResult(grantAbility(a)));
     }
     const bonusEl = pick(Object.keys(SHARD_NAME)), bonus = n === 10 ? 10 : 1;
     S.shards ||= {}; S.shards[bonusEl] = (S.shards[bonusEl] || 0) + bonus;
@@ -1358,20 +1341,20 @@
     const feat = featured(gachaTab);
     const hero = feat[0];
     const art = hero ? (hero.s || hero.i) : null;
-    const cats = [['armor', 'ARMOR', '防具'], ['weapon', 'WEAPON', '武器'], ['job', 'JOB', 'ジョブ'], ['ghost', 'GHOST', 'ゴースト']];
+    const cats = [['job', 'JOB', 'ジョブ'], ['ability', 'ABILITY', 'アビリティ'], ['armor', 'ARMOR', '防具']];
     body.innerHTML = `
       <div class="S-head"><div class="H-ptitle big">${svgI(NAV[4][2])}SUMMON</div><small>グリマーのみで解読(課金なし)</small></div>
       <section class="S-cats">${cats.map(([k, en, jp]) => { const f = featured(k, 1)[0]; return `<button type="button" class="S-cat ${k === gachaTab ? 'on' : ''}" data-k="${k}">
         <span class="S-ci">${f ? `<img src="${img(f.i)}" alt="">` : ''}</span><b>${en}<small>${jp}・エングラム</small></b><i>›</i></button>`; }).join('')}</section>
       <section class="S-banner">${art ? `<img src="${img(art)}" alt="">` : ''}<div class="S-shade"></div>
         <div class="S-bt"><small>FEATURED</small><h2>${esc(G.n)}・エングラム</h2><p>${esc(G.desc)}</p></div>
-        ${hero ? `<div class="S-fh"><b>${esc(hero.n)}</b><small>${esc(hero.t || (gachaTab === 'ghost' ? 'エキゾチック・ゴースト' : gachaTab === 'job' ? 'サブクラス' : 'エキゾチック'))}</small></div>` : ''}
+        ${hero ? `<div class="S-fh"><b>${esc(hero.n)}</b><small>${esc(gachaTab === 'ability' ? 'エキゾチック・ゴースト' : gachaTab === 'job' ? '★5 固有武器 · ' + (hero.t || '') : hero.t || 'エキゾチック')}</small></div>` : ''}
       </section>
       <div class="S-pulls"><button type="button" class="S-pull p1"><b>SUMMON ×1</b><span>${Data.glimmerIcon ? `<img src="${img(Data.glimmerIcon)}" alt="">` : ''}${G.cost.toLocaleString()}</span></button>
         <button type="button" class="S-pull gold p10"><b>SUMMON ×10</b><span>${Data.glimmerIcon ? `<img src="${img(Data.glimmerIcon)}" alt="">` : ''}${(G.cost * 9).toLocaleString()}</span></button></div>
       <aside class="S-side"><div class="H-k">DROP RATES</div>
         ${GACHA_RATES[gachaTab].map(([r, pct]) => `<div class="S-rate tier${r}"><i></i><span>${RATE_NAME[r]}</span><b>${pct.toFixed(1)}%</b></div>`).join('')}
-        <div class="H-k">GUARANTEE</div><div class="S-pity">10回解読で ${gachaTab === 'weapon' ? '★3' : gachaTab === 'ghost' ? '★4' : '★4'} 以上が1つ確定</div>
+        <div class="H-k">GUARANTEE</div><div class="S-pity">${gachaTab === 'armor' ? '同じ防具は限界突破(最大10)' : '10回解読で ★4 以上が1つ確定'}</div>
         <div class="H-k">FEATURED ITEMS</div><div class="S-feat">${feat.map(f => `<span class="tier5"><img src="${img(f.i)}" alt=""><small>${esc(f.n)}</small></span>`).join('')}</div></aside>`;
     $$('.S-cat', body).forEach(b => b.onclick = () => { gachaTab = b.dataset.k; renderHub('summon'); });
     $('.p1', body).onclick = () => doPull(gachaTab, 1);
@@ -1430,8 +1413,8 @@
     const d = Content.enemyDef(key);
     const k = 1 + (lv - 1) * 0.55;
     return {
-      ...d, maxHp: Math.round(d.hp * k), hp: Math.round(d.hp * k), atkV: Math.round(d.atk * (1 + (lv - 1) * 0.3)),
-      counter: d.spd, bk: d.brk, broken: 0, sprites: null, x: 0, y: 0, depth: 1, hitT: 0, dieT: 0, atkT: 0, kb: 0,
+      ...d, maxHp: Math.round(d.hp * k), hp: Math.round(d.hp * k), atkV: Math.round(d.atk * 1.6 * (1 + (lv - 1) * 0.3)),
+      counter: d.spd, act: d.spd, bkMax: d.brk * 2, bk: d.brk * 2, red: false, broken: 0, sprites: null, x: 0, y: 0, depth: 1, hitT: 0, dieT: 0, atkT: 0, kb: 0,
       scale: d.scale || 1, phase: Math.random() * 6,
     };
   }
@@ -1535,10 +1518,7 @@
     const gc = p.ghost ? await Sprites.iconColor(img(p.ghost.i)) : null;
     B.ghostSprite = Sprites.ghostSprite(vis, gc ? { A: gc, a: Sprites.shade(gc, -50) } : null);
     B.weapons = {};
-    for (const k of ['kin', 'ene', 'pow']) {
-      const d = p.items[k]?.def;
-      if (d) B.weapons[k] = Sprites.weaponSprite(d.is, DT_ELEMENT[d.dt] || 'kin');
-    }
+    if (p.wpn) B.weapons.kin = Sprites.weaponSprite(p.wpn.is, DT_ELEMENT[p.wpn.dt] || 'kin');
 
     // ---- geometry ----
     // Player on the lower left facing right, enemies on the right (Mobius-style diagonal)
@@ -1623,8 +1603,11 @@
       }));
       return ART_CACHE.get(key);
     }
+    // Mobius-style speed: how many actions the guardian gets before this enemy acts (3-8)
+    const actEvery = e => clamp(Math.round(e.spd * 1.5 * p.spd / 100), 3, 8);
     async function loadWave() {
       B.enemies = st.waves[B.wave].map(k => makeEnemy(k, st.lv));
+      B.enemies.forEach(e => { e.act = e.counter = actEvery(e); });
       if (p.fxv.delay >= 1) B.enemies.forEach(e => e.counter++);
       layoutEnemies();
       await Promise.all(B.enemies.map(async e => {
@@ -1667,10 +1650,7 @@
       B.target = i < 0 ? 0 : i;
     }
     function gainOrbs(n) {
-      const pool = p.element === 'prism' ? ['arc', 'solar', 'void', 'stasis', 'strand'] : [p.element, p.element, p.element];
-      const ee = DT_ELEMENT[p.items.ene?.def.dt];
-      if (ee && ee !== 'kin') pool.push(ee, ee);
-      pool.push('prism', 'prism');
+      const pool = [p.element, p.element, p.element, ...p.elements.filter(x => x !== p.element), 'prism'];
       for (let i = 0; i < n && p.orbs.length < MAX_ORBS; i++) p.orbs.push(pick(pool));
     }
     function addSuper(v) { p.superG = clamp(p.superG + v * p.superRate, 0, 100); }
@@ -1679,13 +1659,13 @@
       if (e.hp <= 0) return 0;
       let d = base * (0.9 + Math.random() * 0.2);
       const crit = Math.random() < p.crit + (opts.critBonus || 0);
-      if (crit) d *= 1.5;
+      if (crit) d *= p.critMult;
       const weak = elem === e.weak || elem === 'prism';
       if (weak) d *= 1.5;
       if (e.broken > 0) d *= 2;
       d *= 1 + 0.1 * (p.fxv.atk || 0);
       if (elem === p.element || (p.element === 'prism' && elem !== 'kin')) d *= 1 + (p.elBoost || 0); // skill panel 属性強化
-      if (opts.ability) d *= 1 + 0.2 * (p.fxv.ability || 0);
+      if (opts.ability) d *= (1 + 0.2 * (p.fxv.ability || 0)) * (p.role === 'magic' ? 1.3 : 1);
       d = Math.round(d);
       e.hp = Math.max(0, e.hp - d);
       B.score = (B.score || 0) + d;
@@ -1699,15 +1679,20 @@
       shockFx(e.x, e.y + 1, Sprites.ELEMENT_COLORS[elem] || '#fff', crit ? 44 : 30);
       if (crit) hitStop(45);
       if (e.broken <= 0 && brk > 0) {
-        e.bk -= brk * (weak ? 3 : 1) * (elem === 'kin' ? 0.6 : 1) * p.brkMult;
+        // ability → the gauge turns red (weak element: ×2.5); normal attack on a red gauge ×3 (breaker ×4.5)
+        let bv = brk * p.brk;
+        if (opts.ability) { if (weak) bv *= 2.5; if (!e.red) { e.red = true; popup(e.x, b.y - 2, 'BREAK GAUGE ▼', '#ff6a5a'); } }
+        else if (e.red) bv *= p.role === 'breaker' ? 4.5 : 3;
+        else if (weak) bv *= 1.5;
+        e.bk -= bv;
         if (e.bk <= 0) {
-          e.bk = 0; e.broken = 3; e.counter += 1;
+          e.bk = 0; e.broken = 3; e.red = false;
           popup(e.x, b.y - 10, 'BREAK!', '#ffd84a', true);
           ringFx(e.x, b.cy, '#ffd84a', 34, 500);
           burst(e.x, b.cy, '#ffd84a', 16, 3.5, 'stasis'); sparkFx(e.x, b.cy, '#ffd84a', 10);
           shockFx(e.x, e.y + 1, '#ffd84a', 52); hitStop(80);
           B.shake = 6; addSuper(15);
-          log(`${e.n} をブレイク! 3ターンの間ダメージ2倍`);
+          log(`${e.n} をブレイク! 3ターンの間 行動不能・ダメージ2倍`);
         }
       }
       if (e.hp <= 0) { e.dieT = 1; dissolveFx(e, b, Sprites.ELEMENT_COLORS[elem] || '#fff', elem);
@@ -1748,33 +1733,43 @@
 
     // ---- actions ----
     async function normalAttack() {
-      const kin = p.items.kin?.def;
-      const special = kin?.am === 2;
-      const base = p.atk * (0.6 + weaponImpact(kin) / 100) * (special ? 1.6 : 1) * (1 + p.stats.weapons / 150) * (p.buffs.gunslinger ? 1.8 : 1) * itemMult(kin, p.items.kin?.inv);
-      p.buffs.gunslinger = 0;
-      await fireWeapon(C.kin, base, 6);
+      const w = p.wpn, fx = p.wfx.id, special = w?.am === 2 || w?.am === 3;
+      const e = B.enemies[B.target];
+      let m = (0.6 + weaponImpact(w) / 100) * (special ? 1.6 : 1) * (p.buffs.gunslinger ? 1.8 : 1) * (p.buffs.rampage ? 1.2 : 1);
+      if (fx === 'opener' && e.hp >= e.maxHp) m *= 1.5;
+      if (fx === 'chain') { B.chain = B.chainT === e ? Math.min(5, (B.chain || 0) + 1) : 0; B.chainT = e; m *= 1 + 0.1 * B.chain; }
+      p.buffs.gunslinger = 0; p.buffs.rampage = 0;
+      const others = alive().filter(t => t !== e);
+      await fireWeapon(C.kin, p.atk * m, 6 * (fx === 'stagger' ? 1.5 : 1), { critBonus: fx === 'precision' ? 0.15 : 0 });
+      if (fx === 'splash') for (const t of others) hit(t, p.atk * m * 0.3, C.kin.el, 2);
       const n = (special ? 1 : 2) + (p.fxv.orb >= 1 ? 1 : 0);
       gainOrbs(n);
-      addSuper(6);
-      log(`${C.kin.name}${frameLabel(C.kin)} → エレメント +${n}`);
+      addSuper(6 * (fx === 'superup' ? 2 : 1));
+      let note = '';
+      if (e.hp <= 0) {   // kill effects of the signature weapon
+        if (fx === 'rampage') { p.buffs.rampage = 1; note = ' · 次のターン与ダメージ×1.2'; }
+        if (fx === 'killheal') { const v = Math.round(p.maxHp * 0.08 * p.healMult); p.hp = Math.min(p.maxHp, p.hp + v); popup(PX, PY - 100, '+' + v, '#6ee07a', true); note = ` · HP+${v}`; }
+        if (fx === 'reload' && Math.random() < 0.3) { B.extra = true; note = ' · もう一度行動!'; }
+      }
+      if (fx === 'abilityup') p.buffs.abUp = 1;
+      log(`${C.kin.name}${frameLabel(C.kin)} → エレメント +${n}${note}`);
       banner(C.kin.fire?.frame ? `${C.kin.fire.frame.n}${C.kin.fire.shots > 1 ? ' ×' + C.kin.fire.shots : ''}` : C.kin.name);
     }
     async function useCard(c) {
       pay(p, c.cost);
       banner(c.name);
       const color = Sprites.ELEMENT_COLORS[c.el] || '#fff';
-      if (c.id === 'ene' || c.id === 'pow') {
-        const e = B.enemies[B.target];
-        const d = await fireWeapon(c, p.atk * c.mult, c.brk, { big: c.id === 'pow' });
-        if (c.id === 'pow') { const b = eBox(e); ringFx(e.x, b.cy, color, 40, 500); B.shake = 7; B.flash = 0.35; }
-        log(`${c.name}${frameLabel(c)}! ${d.toLocaleString()} ダメージ`);
-      } else if (c.id === 'mel') {
+      const abUp = p.buffs.abUp ? 1.3 : 1;
+      if (c.kind === 'atk') p.buffs.abUp = 0;
+      const brkV = c.brk * (c.aff ? Content.AFFINITY : 1);
+      const dot = t => { if (p.role === 'support' && t.hp > 0) t.dot = 3; };
+      if (c.id === 'mel') {
         const e = B.enemies[B.target], b = eBox(e);
         setMotion('punch');
         await sleep(240);
         ringFx(e.x, b.cy, color, 22, 300);
         B.fx.push({ type: 'slash', x: e.x, y: b.cy, color, elem: c.el, t: 0, dur: 300 });
-        const d = hit(e, p.atk * c.mult, c.el, c.brk, { ability: true });
+        const d = hit(e, p.atk * c.mult * abUp, c.el, brkV, { ability: true }); dot(e);
         B.shake = 4;
         log(`${c.name}! ${d.toLocaleString()} ダメージ`);
         await sleep(240);
@@ -1790,10 +1785,10 @@
         burst(cx, cy, color, 24, 4, c.el); shockFx(cx, cy + 26, color, 64);
         B.shake = 6; B.flash = 0.25;
         let total = 0;
-        for (const t of ts) total += hit(t, p.atk * c.mult, c.el, c.brk, { ability: true });
+        for (const t of ts) { total += hit(t, p.atk * c.mult * abUp, c.el, brkV, { ability: true }); dot(t); }
         log(`${c.name}! 合計 ${total.toLocaleString()} ダメージ`);
       } else if (c.id === 'cls') {
-        const m = 1 + p.stats.cls / 100;
+        const m = c.mult;
         setMotion(p.cls === 1 ? 'dodge' : 'cast');
         if (p.cls === 0) {
           p.buffs.barricade = 2;
@@ -1830,7 +1825,7 @@
       hitStop(90);
       B.shake = 14; B.flash = 1;
       let total = 0;
-      for (const t of ts) total += hit(t, p.atk * 6.5 * (1 + p.stats.super / 150), p.element, 40, { big: true });
+      for (const t of ts) total += hit(t, p.atk * 6.5, p.element, 40, { big: true });
       log(`スーパー「${s?.n || ''}」! 合計 ${total.toLocaleString()} ダメージ`);
       await sleep(1000);
     }
@@ -1865,7 +1860,7 @@
       await sleep(260);
       burst(e.x, b.cy, '#ffffff', 36, 5, 'solar'); burst(e.x, b.cy, Sprites.ELEMENT_COLORS[e.weak] || '#ffb04a', 30, 4, e.weak); shockFx(e.x, e.y + 1, '#ffb04a', 80); hitStop(70);
       B.fx.push({ type: 'guard', t: 0, dur: 600, color: '#ffb04a' });
-      let d = Math.max(e.atkV * 4, p.maxHp * 0.35) * (1 - p.dr);
+      let d = Math.max(e.atkV * 4, p.maxHp * 0.35) * (1 - p.guard * 0.5) * (1 - p.dr);
       if (p.buffs.barricade) d *= 0.5;
       if (p.buffs.armor) d *= 1 - p.buffs.armor.v;
       d = Math.round(d);
@@ -1883,24 +1878,31 @@
     // ---- enemy phase ----
     async function enemyPhase() {
       for (const e of alive()) {
-        if (e.broken > 0) { e.broken--; if (e.broken === 0) e.bk = Content.enemyDef(e.key).brk; continue; }
+        if (e.dot > 0) {   // support role: lingering damage that keeps wearing the break gauge down
+          e.dot--; const b = eBox(e);
+          hit(e, p.atk * 0.3, p.element, 0);
+          if (e.broken <= 0) { e.bk = Math.max(1, e.bk - 30 * p.brk); }
+          popup(e.x, b.y - 4, 'DOT', '#c9a6ff');
+          if (e.hp <= 0) continue;
+        }
+        if (e.broken > 0) { e.broken--; if (e.broken === 0) { e.bk = e.bkMax; e.red = false; } continue; }
         e.counter--;
         if (e.counter > 0) continue;
         if (e.bomb) { await selfDestruct(e); if (p.hp <= 0) return; continue; }
-        e.counter = e.spd;
+        e.counter = e.act;
         e.atkT = 1;
         await sleep(180);
         const b = eBox(e);
         const shotColor = e.holo ? '#8fe8ff' : Sprites.ELEMENT_COLORS[e.weak];
         tracer(e.x, b.cy, PX + rand(16) - 8, PY - 60, shotColor, 2, e.holo ? 'arc' : e.weak);
         await sleep(120);
-        const evade = p.evade + (p.buffs.evadeUp?.v || 0);
+        const evade = p.buffs.evadeUp?.v || 0;
         if (p.buffs.evade || Math.random() < evade) {
           p.buffs.evade = 0;
           popup(PX, PY - 90, 'MISS', '#e2c770');
           log(`${e.n} の攻撃を回避した`);
         } else {
-          let d = e.atkV * (0.9 + Math.random() * 0.2) * (1 - p.dr) * (e.boss ? 1.25 : 1);
+          let d = e.atkV * (0.9 + Math.random() * 0.2) * (1 - p.guard) * (1 - p.dr) * (e.boss ? 1.25 : 1);
           if (p.buffs.barricade) d *= 0.5;
           if (p.buffs.armor) d *= 1 - p.buffs.armor.v;
           d = Math.round(d);
@@ -1909,7 +1911,7 @@
           B.pHitT = 1; B.shake = 5; B.hurtT = 1;
           if (!B.motion) setMotion('hit');
           if (d) popup(PX, PY - 90, '-' + d, '#ff5d5d', d > p.maxHp * 0.2);
-          addSuper(4);
+          addSuper(p.role === 'tank' ? 8 : 4);
           log(`${e.n} の攻撃! ${d} ダメージ`);
         }
         await sleep(240);
@@ -1934,6 +1936,7 @@
         else { B.done = 'win'; B.banner = { text: 'MISSION CLEAR', t: 0, dur: 99999, color: '#ffd28a' }; return finish(); }
       } else {
         retarget();
+        if (B.extra) { B.extra = false; B.busy = false; updateHud(); return; }
         await enemyPhase();
         if (p.hp <= 0) { B.done = 'lose'; B.banner = { text: 'DEFEATED', t: 0, dur: 99999, color: '#ff5d5d' }; return finish(); }
         if (!alive().length) {   // the last enemy blew itself up
@@ -1962,9 +1965,8 @@
       const levelUp = gainJobXp(job, xp);
       const drops = [];
       if (st.drop && (Math.random() < st.drop.chance || (st.drop.first && first))) {
-        const it = rollDropItem(st);
-        if (it?.armor) drops.push(grantArmor(it.armor, 'drop'));
-        else if (it) drops.push(grantItem(it, 'drop'));
+        const d = rollDrop(st);
+        if (d) drops.push(d);
       }
       // Element shards (skill panel currency): each defeated enemy drops its weakness element
       S.shards ||= {};
@@ -1979,11 +1981,11 @@
     // ---- HUD (landscape: mission / boss / guardian / element drive / ability cards) ----
     const segs = c => c.kind === 'normal' ? '<span class="lbl">通常</span>'
       : Object.entries(c.cost).flatMap(([e, n]) => Array.from({ length: n }, () => `<i data-e="${e}"></i>`)).join('');
-    const WLABEL = { kin: 'キネティック', ene: 'エネルギー', pow: 'パワー' };
+    const WLABEL = { kin: '固有武器' };
     const wpnBtn = k => C[k] ? `<button type="button" class="abtn wpn" data-id="${k}" aria-label="${esc(C[k].name)}">
         <span class="ic">${C[k].icon ? `<img src="${img(C[k].icon)}" alt="">` : ''}</span><span class="segs">${segs(C[k])}</span><small>${WLABEL[k]}</small></button>`
       : `<div class="abtn wpn empty"><small>${WLABEL[k]}</small></div>`;
-    $('.bt-left').innerHTML = ['kin', 'ene', 'pow'].map(wpnBtn).join('');
+    $('.bt-left').innerHTML = wpnBtn('kin') + `<div class="L-wfx"><b>${esc(p.wfx.n)}</b>${p.wfx.perk ? `<small>${esc(p.wfx.perk)}</small>` : ''}</div>`;
     const ABL = { mel: '近接', gre: 'グレネード', cls: 'クラス' };
     const short = t => { const x = String(t || '').replace(/\s+/g, ' '); return x.length > 34 ? x.slice(0, 33) + '…' : x; };
     const elName = e => (e === 'any' || !e ? '' : ELEMENT_NAME[e] || '');
@@ -1995,7 +1997,7 @@
       return `<button type="button" class="abtn skl L-card" data-id="${k}" style="--c:${Sprites.ELEMENT_COLORS[el2] || '#ccc'};${cardBg(el2)}" aria-label="${esc(c?.name || '')}">
         <span class="L-gemc">${cost}</span><span class="ic">${c?.icon ? `<img src="${img(c.icon)}" alt="">` : ''}</span>
         <b>${esc(c?.name || '-')}</b><small>${esc(short(plug?.d))}</small><span class="segs">${c ? segs(c) : ''}</span>
-        <em>${esc(ABL[k])}${elName(el2) ? ' · ' + elName(el2) : ''}</em></button>`;
+        <em>${esc(ABL[k])}${elName(el2) ? ' · ' + elName(el2) : ''}${c?.aff ? ' · 相性' : ''}</em></button>`;
     };
     const sup = p.abil.sup;
     $('.bt-right').innerHTML = `<button type="button" class="L-card spcard" style="--c:${Sprites.ELEMENT_COLORS[p.element] || '#ffd36a'};${cardBg(p.element)}" aria-label="スーパー">
@@ -2014,6 +2016,7 @@
     const BUFF_ICONS = [
       ['barricade', '#79bbff', 'shield'], ['armor', '#ff8a1e', 'shield'], ['evadeUp', '#79bbff', 'speed'],
       ['weave', '#5fd970', 'heal'], ['regen', '#5fd970', 'heal'], ['gunslinger', '#e2c770', 'up'], ['evade', '#e2c770', 'speed'],
+      ['rampage', '#ff8a5a', 'up'], ['abUp', '#b07af0', 'up'],
     ];
     const fmt = n => Math.round(n).toLocaleString();
     function updateHud() {
@@ -2043,18 +2046,19 @@
       // target / boss panel
       const t = B.enemies[B.target];
       if (t && t.hp > 0) {
-        const max = Content.enemyDef(t.key).brk;
+        const max = t.bkMax;
         $('.L-bname').textContent = t.n;
         $('.L-bhp').style.width = (t.hp / t.maxHp * 100) + '%';
         $('.L-bhpv').textContent = `${fmt(t.hp)} / ${fmt(t.maxHp)}`;
-        $('.m-dots').innerHTML = Array.from({ length: t.spd }, (_, i) => `<span class="${i < t.counter ? 'on' : ''}"></span>`).join('');
+        $('.m-dots').innerHTML = Array.from({ length: t.act }, (_, i) => `<span class="${i < t.counter ? 'on' : ''}"></span>`).join('');
         $('.m-brk i').style.width = (t.broken > 0 ? 100 : (1 - t.bk / max) * 100) + '%';
         $('.m-brk').classList.toggle('broken', t.broken > 0);
+        $('.m-brk').classList.toggle('red', t.red && t.broken <= 0);
         $('.L-bbrk').textContent = t.broken > 0 ? 'BREAK!' : `${Math.round((1 - t.bk / max) * 100)}%`;
         $('.m-cnt').textContent = t.broken > 0 ? 'B' : t.counter;
         const wc = Sprites.ELEMENT_COLORS[t.weak];
         $('.m-tinfo').innerHTML = `<span style="color:${wc}">${elIcon(t.weak) || `<i style="background:${wc}"></i>`}${ELEMENT_NAME[t.weak]}弱点</span>`
-          + (t.boss ? '<span class="bossc">ボス</span>' : '') + (t.bomb && t.broken <= 0 ? `<span class="bombc">自爆まで ${t.counter}</span>` : '') + (t.broken > 0 ? '<span class="brkc">BREAK中 · ダメージ2倍</span>' : '');
+          + (t.boss ? '<span class="bossc">ボス</span>' : '') + (t.bomb && t.broken <= 0 ? `<span class="bombc">自爆まで ${t.counter}</span>` : '') + (t.broken > 0 ? '<span class="brkc">BREAK中 · 行動不能・ダメージ2倍</span>' : t.red ? '<span class="redc">ゲージ赤 · 通常攻撃で削れる</span>' : '');
       }
       // ability cards / weapons: lit cost segments, usable state
       $$('.abtn[data-id]').forEach(b => {
@@ -2081,10 +2085,11 @@
       const m = el(`<div class="modal"><div class="panel">
         <div class="row"><b style="color:var(--accent)">HELP</b><span class="grow"></span><button class="pbtn small x">閉じる</button></div>
         <ul style="line-height:1.9;padding-left:18px;margin:12px 0">
-          <li>画面タップ:通常攻撃(キネティック武器)。敵をタップでターゲット切替</li>
-          <li>通常攻撃でエレメントが溜まる(画面上部)</li>
-          <li>左下:キネティック(通常) / エネルギー / パワー武器、右下カード:スーパー / グレネード / 近接 / クラス(左上の数字=必要エレメント)</li>
-          <li>弱点エレメントでブレイクゲージを削り、BREAK でダメージ2倍</li>
+          <li>画面タップ:通常攻撃(ジョブの固有武器)。敵をタップでターゲット切替。武器ごとの効果あり(左下)</li>
+          <li>通常攻撃でエレメントが溜まる(画面上部)。ジョブの3属性が出る</li>
+          <li>右下カード:スーパー / グレネード / 近接 / クラス(左上の数字=必要エレメント)。ジョブと同じ属性のカードは相性ボーナス</li>
+          <li>アビリティを当てるとブレイクゲージが赤くなり、通常攻撃で大きく削れる。BREAK中の敵は行動できず、ダメージ2倍</li>
+          <li>素早さが高いほど、敵が行動するまでに多く行動できる(3〜8回)</li>
           <li>SUPER:ゲージ満タンでタップ / ELEMENT DRIVE:属性をタップしてエレメントを消費、属性ごとの防御効果</li>
           <li>AUTO:自動で戦闘 / TARGET:ターゲット切替</li>
         </ul>
@@ -2106,9 +2111,9 @@
       if (p.superG >= 100 && p.abil.sup) return doAction(useSuper);
       if (p.hp < p.maxHp * 0.35 && p.orbs.length >= 3) return doAction(() => guard());
       const t = B.enemies[B.target];
-      const cards = ['pow', 'gre', 'mel', 'ene'].map(k => C[k]).filter(c => c && canPay(p.orbs, c.cost));
+      const cards = ['gre', 'mel'].map(k => C[k]).filter(c => c && canPay(p.orbs, c.cost));
       const pickC = cards.find(c => t && c.el === t.weak) || cards[0];
-      if (pickC) return doAction(() => useCard(pickC));
+      if (pickC && t && !t.red && t.broken <= 0) return doAction(() => useCard(pickC));
       return doAction(normalAttack);
     };
     $('.m-auto').onclick = () => {
@@ -2187,7 +2192,7 @@
       const ux = clamp(e.x, bw / 2 + 4, BW - bw / 2 - 12);
       if (i === B.target) txt(e.n, ux, top - 2, e.boss ? 7 : 6, e.boss ? '#ffd28a' : '#ffffff');   // full info is in the boss panel
       bar(ux - bw / 2, top, bw, 3, e.hp / e.maxHp, '#ff5d5d', '#300');
-      bar(ux - bw / 2, top + 4.5, bw, 2, e.broken > 0 ? 1 : e.bk / Content.enemyDef(e.key).brk, e.broken > 0 ? '#ffd84a' : Sprites.ELEMENT_COLORS[e.weak], '#111');
+      bar(ux - bw / 2, top + 4.5, bw, 2, e.broken > 0 ? 1 : e.bk / e.bkMax, e.broken > 0 ? '#ffd84a' : e.red ? '#ff4a3a' : Sprites.ELEMENT_COLORS[e.weak], '#111');
       const cx = ux + bw / 2 + 6;
       const danger = e.counter <= 1 || (e.bomb && (e.counter <= 2 || Math.sin(B.time / 120) > 0));   // bombs blink red
       g.fillStyle = e.broken > 0 ? '#ffd84a' : danger ? '#ff3b3b' : '#1c2433';
