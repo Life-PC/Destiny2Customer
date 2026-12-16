@@ -12,6 +12,8 @@ Destiny 2 の世界観で遊べる、Mobius FF 風のブラウザゲームです
 © Bungie, Inc. All rights reserved. Destiny, the Destiny Logo, Bungie and the Bungie logo are among the trademarks of Bungie, Inc.
 
 遊ぶ: `battle/index.html`（敵とプレイヤーは 3D。`?art=2d` で従来のドット絵）
+3D ビューア: `publish/viewer3d/index.html`
+作り方のスクリプト: `publish/`
 
 ## システム
 
@@ -24,5 +26,3 @@ Destiny 2 の世界観で遊べる、Mobius FF 風のブラウザゲームです
 - **武器の 3D** は独自デザイン: 武器種ごとの形を部品から組み立て、武器ごとに長さ・照準・銃口・マガジン・色を変える（`battle/enemy3d.js` の buildWeapon）。ゲームの武器モデルは使っていない。
 - **防具** 5 部位: シリーズごとに特性（ブレイク特化・俊敏など）。HP・ガードはシリーズで固定、同じ防具を引くたびに特性ステータスが強化（最大 10）。2 部位・4 部位でシリーズ効果。
 - **バトル**: アビリティを当てるとブレイクゲージが赤くなり、通常攻撃で大きく削れる。ブレイク中の敵は行動できず、ダメージ 2 倍。素早さで、敵が 1 回行動するまでの行動回数（3〜8 回）が決まる。
-3D ビューア: `publish/viewer3d/index.html`
-作り方のスクリプト: `publish/`
