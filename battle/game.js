@@ -1196,6 +1196,7 @@
 
   /* ----- JOBS ----- */
   const jobStats = job => buildPlayer(job);
+  const wpnShot = w => (w ? img(w.s || w.i) : '');
   // the six stats as bars (JOBS / GEAR)
   const statBars = st => Content.STATS.map(x => `<div class="J-st"><span>${x.n}</span><i><em style="width:${Math.min(100, st[x.k] / x.max * 100)}%"></em></i><b>${Math.round(st[x.k]).toLocaleString()}${x.pct ? '%' : ''}</b></div>`).join('');
   const elChips = els => els.map(e => `<span class="J-elc" style="--c:${elColor(e)}"${icAttr(e)}>${elIcon(e)}${ELEMENT_NAME[e]}</span>`).join('');
@@ -1215,18 +1216,18 @@
     const ab = k => { const d = ps.deck[k]; return d ? `<div class="J-ab"><img src="${img(d.plug.i)}" alt=""><div><b>${esc(d.plug.n)}</b><small>${AB_KINDS[k]} · ${ELEMENT_NAME[d.el] || ''}${d.el === e ? ' · 相性' : ''}</small></div></div>` : ''; };
     const sup = Data.plugs.get(view.sup);
     body.innerHTML = `
-      <div class="J-big${jobBg(e)}" style="--c:${col}"><div class="J-bh"><span class="J-el"${icAttr(e)}><i></i>${ELEMENT_NAME[e] || ''}</span><span class="stars r${view.r || 3}">${'★'.repeat(view.r || 3)}</span></div><div class="J-art"></div><b class="J-bn">${esc(view.name)}</b></div>
+      <div class="J-big${jobBg(e)}" style="--c:${col}"><div class="J-bh"><span class="J-el"${icAttr(e)}><i></i>${ELEMENT_NAME[e] || ''}</span><span class="stars r${view.r || 3}">${'★'.repeat(view.r || 3)}</span></div><div class="J-art"></div>${w ? `<div class="J-bw"><img src="${wpnShot(w)}" alt=""><span><b>${esc(w.n)}</b><small>${esc(w.t || '')}</small></span></div>` : ''}<b class="J-bn">${esc(view.name)}</b></div>
       <section class="J-list"><div class="H-ptitle big">${svgI(NAV[2][2])}JOB SELECT <small>${S.jobs.length} JOBS · ジョブを選んで装備</small></div>
         <div class="J-cards">${sorted.map(j => { const ee = jobElement(j); return `<button type="button" class="J-card ${j.id === view.id ? 'sel' : ''} ${j.id === S.activeJob ? 'act' : ''}${jobBg(ee)}" data-job="${j.id}" style="--c:${elColor(ee)}">
           <span class="J-el"${icAttr(ee)}><i></i>${ELEMENT_NAME[ee] || ''}</span><span class="stars r${j.r || 3}">${'★'.repeat(j.r || 3)}</span>
-          <canvas data-cls="${j.cl}" data-el="${ee}"></canvas><b>${esc(j.name)}</b><small>${CLASS_NAME[j.cl]} · ${esc(Content.ROLES[jobRole(j)].n)} · Lv.${j.lv}</small>${j.id === S.activeJob ? '<em>EQUIPPED</em>' : ''}</button>`; }).join('')}</div></section>
+          <canvas data-cls="${j.cl}" data-el="${ee}"></canvas>${jobWeapon(j) ? `<span class="J-wimg"><img src="${wpnShot(jobWeapon(j))}" alt="" loading="lazy"></span>` : ''}<b>${esc(j.name)}</b><small>${CLASS_NAME[j.cl]} · ${esc(Content.ROLES[jobRole(j)].n)} · Lv.${j.lv}</small>${j.id === S.activeJob ? '<em>EQUIPPED</em>' : ''}</button>`; }).join('')}</div></section>
       <aside class="H-panel J-info" style="--c:${col}">
         <h2>${esc(view.name)}</h2><div class="J-sub">${CLASS_NAME[view.cl]} · ${esc(sub?.n || '')} · <b class="J-role">${esc(R.n)}</b></div>
         <div class="J-els">${elChips(ps.elements)}</div>
         <div class="H-k">JOB STATS <small>装備込み</small></div>
         ${statBars(ps.stats)}
         <div class="H-k">SUPER</div>${sup ? `<div class="J-sup"><img src="${img(sup.i)}" alt=""><div><b>${esc(sup.n)}</b><small>${esc((sup.d || '').slice(0, 60))}</small></div></div>` : ''}
-        <div class="H-k">SIGNATURE WEAPON <small>通常攻撃</small></div>${w ? `<div class="J-sup J-wpn"><img src="${img(w.i)}" alt=""><div><b>${esc(w.n)}</b><small>${esc(w.t || '')}${fx.perk ? ` · ${esc(fx.perk)}` : ''}</small><em>${esc(fx.n)}</em></div></div>` : ''}
+        <div class="H-k">SIGNATURE WEAPON <small>通常攻撃</small></div>${w ? `<img class="J-wshot" src="${wpnShot(w)}" alt="${esc(w.n)}"><div class="J-sup J-wpn"><img src="${img(w.i)}" alt=""><div><b>${esc(w.n)}</b><small>${esc(w.t || '')}${fx.perk ? ` · ${esc(fx.perk)}` : ''}</small><em>${esc(fx.n)}</em></div></div>` : ''}
         <div class="H-k">ROLE <small>${esc(R.n)}</small></div><div class="J-roled">${esc(R.d)}</div>
         <div class="H-k">DECK</div><div class="J-abs">${['gre', 'mel', 'cls'].map(ab).join('')}${ps.ghost ? `<div class="J-ab"><img src="${img(ps.ghost.i)}" alt=""><div><b>${esc(ps.ghost.n)}</b><small>ゴースト</small></div></div>` : ''}</div>
         <div class="J-lv"><span>JOB LEVEL Lv.${view.lv}</span><b>${view.xp || 0} / ${view.lv * 100}</b><i><em style="width:${Math.min(100, (view.xp || 0) / (view.lv * 100) * 100)}%"></em></i></div>
@@ -1989,10 +1990,10 @@
     const segs = c => c.kind === 'normal' ? '<span class="lbl">通常</span>'
       : Object.entries(c.cost).flatMap(([e, n]) => Array.from({ length: n }, () => `<i data-e="${e}"></i>`)).join('');
     const WLABEL = { kin: '固有武器' };
-    const wpnBtn = k => C[k] ? `<button type="button" class="abtn wpn" data-id="${k}" aria-label="${esc(C[k].name)}">
+    const wpnBtn = k => C[k] ? `<button type="button" class="abtn wpn sig" data-id="${k}" aria-label="${esc(C[k].name)}" style="--shot:url('${wpnShot(p.wpn)}')">
         <span class="ic">${C[k].icon ? `<img src="${img(C[k].icon)}" alt="">` : ''}</span><span class="segs">${segs(C[k])}</span><small>${WLABEL[k]}</small></button>`
       : `<div class="abtn wpn empty"><small>${WLABEL[k]}</small></div>`;
-    $('.bt-left').innerHTML = wpnBtn('kin') + `<div class="L-wfx"><b>${esc(p.wfx.n)}</b>${p.wfx.perk ? `<small>${esc(p.wfx.perk)}</small>` : ''}</div>`;
+    $('.bt-left').innerHTML = wpnBtn('kin') + `<div class="L-wfx"><span class="L-wn">${esc(p.wpn?.n || '')}</span><b>${esc(p.wfx.n)}</b>${p.wfx.perk ? `<small>${esc(p.wfx.perk)}</small>` : ''}</div>`;
     const ABL = { mel: '近接', gre: 'グレネード', cls: 'クラス' };
     const short = t => { const x = String(t || '').replace(/\s+/g, ' '); return x.length > 34 ? x.slice(0, 33) + '…' : x; };
     const elName = e => (e === 'any' || !e ? '' : ELEMENT_NAME[e] || '');

@@ -497,7 +497,13 @@ input.txt { background: var(--md-surface-c-highest); border: 0; border-bottom: 1
 .land .L-bchips .brkc { color: #ffd84a; }
 .land .L-bchips .redc { color: #ff6a5a; }
 .land .m-brk.red i { background: #ff4a3a; }
-.land .L-wfx { grid-column: span 2; align-self: center; font: 600 0.75cqw 'Noto Sans JP', sans-serif; color: #ffd36a; line-height: 1.3; }
+.land .L-wpns:has(.sig) { grid-template-columns: 3fr 2fr; }
+.land .abtn.wpn.sig { height: 7.4cqw; grid-template-columns: 1fr; background: linear-gradient(180deg, transparent 45%, rgba(0,0,0,0.75)), var(--shot) center / cover no-repeat; border-color: rgba(255,211,106,0.55); }
+.land .abtn.wpn.sig .ic { display: none; }
+.land .abtn.wpn.sig .segs { position: absolute; right: 0.5cqw; top: 0.4cqw; }
+.land .abtn.wpn.sig small { color: #ffd36a; text-shadow: 0 1px 2px #000; }
+.land .L-wfx .L-wn { display: block; font: 700 0.85cqw 'Noto Sans JP', sans-serif; color: #fff; }
+.land .L-wfx { grid-column: span 1; align-self: center; font: 600 0.75cqw 'Noto Sans JP', sans-serif; color: #ffd36a; line-height: 1.3; }
 .land .L-wfx small { display: block; color: #9aa6bd; font-weight: 500; }
 .land .L-tools { right: 1.4%; top: 27%; display: flex; gap: 0.5cqw; align-items: center; }
 .land .L-tools button { font: 700 0.85cqw 'Rajdhani', 'Noto Sans JP', sans-serif; letter-spacing: 0.15cqw; color: #e9edf6; background: rgba(12,16,28,0.82); border: 1px solid rgba(190,205,235,0.3); padding: 0.35cqw 0.8cqw; border-radius: 0.3cqw; cursor: pointer; }
@@ -794,6 +800,15 @@ input.txt { background: var(--md-surface-c-highest); border: 0; border-bottom: 1
 .hub .J-wpn em { display: block; font: 700 0.7cqw 'Noto Sans JP', sans-serif; color: #ffd36a; font-style: normal; }
 .hub .J-roled { font: 500 0.72cqw 'Noto Sans JP', sans-serif; color: #c8d2e6; }
 .icard.off { filter: grayscale(1) brightness(0.55); }
+.hub .J-card .J-wimg { width: 100%; aspect-ratio: 16 / 9; margin: 0.2cqw 0 0.4cqw; border: 1px solid color-mix(in srgb, var(--c) 60%, transparent); overflow: hidden; background: #05070c; }
+.hub .J-card .J-wimg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hub .J-card canvas { flex: 1 1 0; min-height: 0; }
+.hub .J-bw { position: relative; margin: 0 1.2cqw 0.6cqw; aspect-ratio: 16 / 9; border: 1px solid var(--c); overflow: hidden; box-shadow: 0 0 1cqw color-mix(in srgb, var(--c) 50%, transparent); }
+.hub .J-bw img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hub .J-bw span { position: absolute; left: 0; right: 0; bottom: 0; padding: 0.3cqw 0.6cqw; background: linear-gradient(transparent, rgba(0,0,0,0.85)); }
+.hub .J-bw b { display: block; font: 700 0.85cqw 'Noto Sans JP', sans-serif; }
+.hub .J-bw small { font: 500 0.65cqw 'Noto Sans JP', sans-serif; color: #b9c2d4; }
+.hub .J-wshot { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; border: 1px solid rgba(255,255,255,0.15); margin-bottom: 0.5cqw; }
 .hub .G-ghost { position: absolute; right: 2cqw; top: 2cqw; width: 4.2cqw; height: 4.2cqw; animation: gfloat 3s ease-in-out infinite; filter: drop-shadow(0 0 0.8cqw rgba(120,180,255,0.6)); }
 @keyframes gfloat { 50% { transform: translateY(-0.8cqw); } }
 .hub .G-ghostrow { position: absolute; left: 2cqw; top: 25.5cqw; width: 23cqw; }
@@ -877,6 +892,6 @@ img.el-ic { width: 1.25em; height: 1.25em; object-fit: contain; vertical-align: 
 <script src="sprites.js?v=45"></script>
 <script src="content.js?v=47"></script>
 <script src="enemy3d.js?v=52"></script>
-<script src="game.js?v=55"></script>
+<script src="game.js?v=56"></script>
 </body>
 </html>
