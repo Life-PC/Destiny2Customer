@@ -683,7 +683,8 @@
     const wrap = $('.class-pick');
     [0, 1, 2].forEach(cls => {
       const b = el(`<button class="pbtn"></button>`);
-      b.appendChild(spriteCanvas(Sprites.guardianSprite(cls, ['arc', 'solar', 'void'][cls]), 3));
+      const look = { cl: cls, pieces: Object.fromEntries(ARMOR_SLOTS.map(sl => [sl, armorPool(cls).leg[sl][0]]).filter(([, d]) => d)) };
+      b.appendChild(heroCanvas(cls, ['arc', 'solar', 'void'][cls], look, 3, ''));
       b.appendChild(document.createTextNode(CLASS_NAME[cls]));
       b.onclick = async () => {
         newSave(cls);
@@ -880,10 +881,15 @@
     document.body.appendChild(m);
   }
   // Hero sprite in the armor's colors (filled in once the icon colors are known)
-  function outfitHero(o, cls, element) {
-    const c = bigSprite(cls, element);
-    if (o) outfitSprite(o, element).then(sp => { const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.imageSmoothingEnabled = false; g.drawImage(sp, 0, 0, c.width, c.height); });
-    hero3DFor(c, cls, o);
+  function outfitHero(o, cls, element) { return heroCanvas(cls, element, o, 4, 'mh-hero'); }
+  function heroCanvas(cls, element, o, scale, klass) {
+    const src = Sprites.guardianSprite(cls, element);
+    const c = document.createElement('canvas');
+    c.width = src.width * scale; c.height = src.height * scale;
+    if (klass) c.className = klass;
+    const paint = sp => { const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.imageSmoothingEnabled = false; g.drawImage(sp, 0, 0, c.width, c.height); };
+    const pixel = () => { paint(src); if (o) outfitSprite(o, element).then(paint); };
+    if (LIVE3D()) hero3DFor(c, cls, o, pixel); else pixel();
     return c;
   }
   // Card detail: framed card with the item's API screenshot (or icon), stars, description, stats
@@ -1123,7 +1129,7 @@
       if (act) e.target.src = img(act.img); else e.target.remove();
     };
     if (job) heroTopInto($('.T-hero'), job.cl, subElement(Data.byHash.get(job.sub)));
-    else $('.T-hero').appendChild(spriteCanvas(Sprites.guardianSprite(1, 'solar'), 4, 'mh-hero'));
+
     const go = () => (S ? renderHub('home') : renderTitle());
     $('.hub.top').onclick = go;
   }
@@ -1289,9 +1295,10 @@
     if (st) await Enemy3D.setPieces(st, guardianPieces(look));
     return st;
   }
-  function hero3DFor(sprite, cls, look) {
+  function hero3DFor(sprite, cls, look, fallback) {
     guardian3D(cls, look).then(st => {
-      if (!st || !sprite.isConnected) return;
+      if (!st) { fallback?.(); return; }
+      if (!sprite.isConnected) return;
       st.canvas.className = 'G-3d'; sprite.replaceWith(st.canvas);
       st.looping ||= false;
       if (st.looping) return;
